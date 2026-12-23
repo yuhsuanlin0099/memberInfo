@@ -5,10 +5,12 @@ import { startPage, url } from '../app.js';
 import { grantStatus, dueText, compareEntries, NSTC_TEMPLATE, REFUND_ITEM, GRANT_CHECKLIST } from '../finance.js';
 import { saveGrant, ConflictError } from '../store.js';
 import { todayIso, toRoc, addMonths } from '../dates.js';
+import { addDays } from '../finance.js';
 import { ledgerRows } from '../reports.js';
 import { downloadXlsx } from '../export.js';
 import { el, $, td, statusBadge, formatNumber, toast, confirmDialog, replace, queryParam } from '../ui.js';
 import { field, input, select, dateInput, moneyInput, textarea } from '../forms.js';
+import { indicatorProgress, NSTC_INDICATORS, MEASURES, activityDateText, overdueRecords, isSafeUrl } from '../grantwork.js';
 
 /** @typedef {import('../finance.js').GrantItem} GrantItem */
 
@@ -96,7 +98,126 @@ startPage('grants', ({ ledger, grants, settings }) => {
       el('a', { class: 'btn', href: url(`html/print.html?doc=grantClaim&id=${encodeURIComponent(grant.id)}`), text: '領款收據' }),
       xlsx
     ]),
+    halfYearBox(),
     el('p', { class: 'hint', text: '支用單據正本請依政府支出憑證處理要點妥善保存，國科會得派員實地查核，不可銷毀。' })
+  ]);
+
+  /**
+   * 分期結報（例如上半年）：選期間後產生該期間的報告表、單據清單、領款收據。
+   * @returns {HTMLElement}
+   */
+  function halfYearBox() {
+    const half = grant.periodStart ? addMonths(grant.periodStart, 6) : '';
+    const fromIn = dateInput(grant.periodStart);
+    const toIn = dateInput(half ? addDays(half, -1) : grant.periodEnd);
+    const links = el('div', { class: 'actions' });
+    const draw = () => {
+      const q = `id=${encodeURIComponent(grant.id)}&since=${fromIn.read() || ''}&until=${toIn.read() || ''}`;
+      replace(links,
+        el('a', { class: 'btn', href: url(`html/print.html?doc=grantReport&${q}`), text: '本期收支明細報告表' }),
+        el('a', { class: 'btn', href: url(`html/print.html?doc=grantList&${q}`), text: '本期支用單據清單' }),
+        el('a', { class: 'btn', href: url(`html/print.html?doc=grantClaim&${q}`), text: '本期領款收據' }));
+    };
+    fromIn.input.addEventListener('input', draw);
+    toIn.input.addEventListener('input', draw);
+    draw();
+    return el('details', { class: 'more-filters' }, [
+      el('summary', { text: '分期結報（例如每半年）' }),
+      el('p', { class: 'hint', text: '結案歸墊的補助案可每半年結報一次，提早拿回代墊款，年底的單據也只剩一半。' }),
+      el('div', { class: 'form-grid' }, [field('期間從', fromIn.input), field('到', toIn.input)]),
+      links
+    ]);
+  }
+
+  // ── 績效指標與活動紀錄（邊做邊寫） ──
+  const progress = indicatorProgress(grant.indicators, grant.activities);
+  const late = new Set(overdueRecords(grant.activities, today).map((a) => a.id));
+  const applyIndicators = el('button', { type: 'button', class: 'btn', text: '套用計畫書表 4 的指標' });
+  applyIndicators.addEventListener('click', () => {
+    saveGrant({ ...grant, indicators: NSTC_INDICATORS.map((i) => ({ ...i })) }, { action: '設定績效指標' })
+      .then(() => window.location.reload())
+      .catch((error) => toast(`儲存失敗：${error?.message ?? error}`, 'error'));
+  });
+  const activityLink = (/** @type {string} */ id) => url(`html/activity.html?grant=${encodeURIComponent(grant.id)}${id ? `&id=${encodeURIComponent(id)}` : ''}`);
+  const workSection = el('section', { class: 'card', id: 'activities' }, [
+    el('div', { class: 'section-head' }, [el('h2', { text: '績效指標與活動紀錄' }), el('div', { class: 'actions no-print' }, [
+      el('a', { class: 'btn btn-primary', href: activityLink(''), text: '＋ 新增活動紀錄' }),
+      el('a', { class: 'btn', href: url(`html/grant-report.html?id=${encodeURIComponent(grant.id)}`), text: '期末報告草稿' })
+    ])]),
+    el('p', { class: 'hint', text: '每辦完一場活動，一週內填好紀錄（人數、照片、辦理情形），年底就能一鍵產生期末報告。' }),
+    progress.length
+      ? el('div', { class: 'table-wrap' }, [el('table', { class: 'table table-cards' }, [
+        el('thead', {}, [el('tr', {}, ['執行指標', '目標', '目前', '達成率'].map((h) => el('th', { scope: 'col', text: h })))]),
+        el('tbody', {}, progress.map((p) => el('tr', {}, [
+          td('執行指標', p.indicator.name), td('目標', `${p.indicator.target} ${p.indicator.unit}`, 'num'), td('目前', `${p.actual} ${p.indicator.unit}`, 'num'),
+          td('達成率', el('span', { class: 'meter' }, [
+            el('meter', { min: 0, max: 1, low: 0.5, high: 1, optimum: 1, value: Math.min(1, p.rate) }),
+            el('span', { text: ` ${Math.round(p.rate * 100)}%` })
+          ]))
+        ])))
+      ])])
+      : el('div', {}, [el('p', { class: 'hint', text: '還沒有設定績效指標。國科會計畫可直接套用計畫書表 4 的年度指標，之後可在下方「編輯補助案」修改。' }), applyIndicators]),
+    progress.length ? indicatorEditor() : null,
+    el('h3', { text: `活動紀錄（${grant.activities.length}）` }),
+    grant.activities.length
+      ? el('ul', { class: 'activity-list' }, [...grant.activities].sort((a, b) => a.date.localeCompare(b.date)).map((a) => el('li', {}, [
+        el('a', { href: activityLink(a.id), text: `${activityDateText(a) || '日期未定'}｜${a.name || '（未命名）'}` }),
+        el('span', { class: 'hint', text: ` ${a.type}${a.people.total ? `｜${a.people.total} 人` : ''}${a.photos.length ? `｜📷 ${a.photos.length}` : ''}` }),
+        late.has(a.id) ? el('span', { class: 'tag tag-warn', text: '紀錄還沒填完' }) : a.done ? el('span', { class: 'tag', text: '已完成' }) : null
+      ])))
+      : el('p', { class: 'hint', text: '還沒有活動紀錄。活動確定日期後就可以先建立，辦完再補人數和照片。' })
+  ]);
+
+  /**
+   * 編輯績效指標。
+   * @returns {HTMLElement}
+   */
+  function indicatorEditor() {
+    const body = el('tbody');
+    /** @type {{key: string, name: HTMLInputElement, target: HTMLInputElement, unit: HTMLInputElement, measure: HTMLSelectElement, tr: HTMLElement}[]} */
+    let rows = [];
+    const add = (/** @type {import('../grantwork.js').Indicator} */ i) => {
+      const r = {
+        key: i.key, name: input({ value: i.name, maxlength: 60, 'aria-label': '指標名稱' }), target: input({ value: String(i.target), inputmode: 'numeric', maxlength: 5, 'aria-label': '目標' }),
+        unit: input({ value: i.unit, maxlength: 4, 'aria-label': '單位' }), measure: select(MEASURES.map((m) => ({ value: m.value, label: m.label })), i.measure), tr: el('tr')
+      };
+      const remove = el('button', { type: 'button', class: 'btn btn-small btn-danger-text', text: '移除' });
+      remove.addEventListener('click', () => {
+        rows = rows.filter((x) => x !== r);
+        r.tr.remove();
+      });
+      replace(r.tr, td('指標', r.name), td('目標', r.target), td('單位', r.unit), td('怎麼算', r.measure), td('', remove));
+      rows.push(r);
+      body.append(r.tr);
+    };
+    grant.indicators.forEach(add);
+    const addBtn = el('button', { type: 'button', class: 'btn', text: '新增指標' });
+    addBtn.addEventListener('click', () => add({ key: `K${Date.now().toString(36)}`, name: '', target: 1, unit: '場', measure: 'count' }));
+    const saveBtn = el('button', { type: 'button', class: 'btn btn-primary', text: '儲存指標' });
+    saveBtn.addEventListener('click', () => {
+      const indicators = rows.map((r) => ({ key: r.key, name: r.name.value.trim(), target: Number(r.target.value) || 0, unit: r.unit.value.trim(), measure: r.measure.value })).filter((i) => i.name);
+      saveGrant({ ...grant, indicators }, { action: '修改績效指標' }).then(() => window.location.reload())
+        .catch((error) => toast(`儲存失敗：${error?.message ?? error}`, 'error'));
+    });
+    return el('details', { class: 'more-filters no-print' }, [
+      el('summary', { text: '編輯指標' }),
+      el('div', { class: 'table-wrap' }, [el('table', { class: 'table table-cards table-inputs' }, [
+        el('thead', {}, [el('tr', {}, ['指標', '目標', '單位', '怎麼算', ''].map((h) => el('th', { scope: 'col', text: h })))]), body
+      ])]),
+      el('div', { class: 'form-actions' }, [addBtn, saveBtn])
+    ]);
+  }
+
+  // ── 相關文件 ──
+  const docs = settings.documents.filter((d) => d.grantId === grant.id);
+  const docsSection = el('section', { class: 'card' }, [
+    el('div', { class: 'section-head' }, [el('h2', { text: '相關文件' }), el('a', { class: 'btn no-print', href: url(`html/docs.html?grant=${encodeURIComponent(grant.id)}`), text: '＋ 加入文件' })]),
+    docs.length
+      ? el('ul', { class: 'plain-list' }, docs.map((d) => el('li', {}, [
+        isSafeUrl(d.url) ? el('a', { href: d.url, target: '_blank', rel: 'noopener', text: d.title }) : el('span', { text: d.title }),
+        d.note ? el('span', { class: 'hint', text: `　${d.note}` }) : null
+      ])))
+      : el('p', { class: 'hint', text: '把計畫申請書、核定函、補助合約書放在雲端硬碟，再到文件櫃加入連結，這裡就會出現。' })
   ]);
 
   // ── 相關收支 ──
@@ -262,7 +383,7 @@ startPage('grants', ({ ledger, grants, settings }) => {
     el('p', { class: 'breadcrumb no-print' }, [el('a', { href: url('html/grants.html'), text: '← 補助案' })]),
     el('div', { class: 'section-head' }, [el('h1', { text: grant.name }), statusBadge(grant.status)]),
     el('p', { class: 'hint', text: [grant.agency, grant.projectNo, grant.pi ? `主持人 ${grant.pi}` : '', `${toRoc(grant.periodStart)}～${toRoc(grant.periodEnd)}`, grant.payMode, grant.docNo, grant.officer ? `承辦 ${grant.officer}` : ''].filter(Boolean).join('｜') }),
-    execSection, checklistSection, reportSection, relatedSection, editForm
+    execSection, workSection, checklistSection, reportSection, docsSection, relatedSection, editForm
   );
   updateTotal();
 });

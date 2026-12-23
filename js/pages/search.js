@@ -48,7 +48,10 @@ startPage('search', ({ members, ledger, receipts, grants, settings }) => {
     const r = receipts.filter((x) => (amount !== null && x.total === amount) || has([x.no, x.title, x.payer, x.email]))
       .sort((a, b) => b.no.localeCompare(a.no));
     const g = grants.filter((x) => has([x.name, x.agency, x.projectNo ?? '', x.pi ?? '']));
-    const total = m.length + l.length + r.length + g.length;
+    const d = settings.documents.filter((x) => has([x.title, x.note, x.category, x.year ? String(x.year) : '']));
+    const sub = settings.subsidies.filter((x) => (amount !== null && x.amount === amount) || has([x.unit, x.activity, x.meeting, x.contact]));
+    const acts = grants.flatMap((gr) => gr.activities.filter((a) => has([a.name, a.place, a.speakers, a.summary])).map((a) => ({ gr, a })));
+    const total = m.length + l.length + r.length + g.length + d.length + sub.length + acts.length;
     replace(out,
       el('p', { class: 'result-count', text: total ? `找到 ${total} 筆` : '沒有找到。可以試試只打姓氏、號碼後幾碼，或金額數字。' }),
       m.length ? group('會員', m.slice(0, LIMIT).map((x) => ({
@@ -63,6 +66,15 @@ startPage('search', ({ members, ledger, receipts, grants, settings }) => {
         href: url(`html/receipt.html?id=${encodeURIComponent(x.id)}`), main: `${x.no} ${x.title}`,
         sub: `${toRoc(x.date)}${x.status === 'void' ? '｜已作廢' : ''}`, amount: formatNumber(x.total)
       })), r.length) : null,
+      d.length ? group('文件櫃', d.slice(0, LIMIT).map((x) => ({
+        href: x.url.startsWith('https://') ? x.url : url('html/docs.html'), main: x.title, sub: [x.category, x.year ? `${x.year} 年` : '', x.note].filter(Boolean).join('｜')
+      })), d.length) : null,
+      sub.length ? group('對外補助', sub.slice(0, LIMIT).map((x) => ({
+        href: url(`html/subsidies.html?year=${x.year}`), main: `${x.activity}`, sub: `${x.unit}｜${x.year} 年度`, amount: formatNumber(x.amount)
+      })), sub.length) : null,
+      acts.length ? group('活動紀錄', acts.slice(0, LIMIT).map(({ gr, a }) => ({
+        href: url(`html/activity.html?grant=${encodeURIComponent(gr.id)}&id=${encodeURIComponent(a.id)}`), main: a.name, sub: `${a.date ? toRoc(a.date) : ''}｜${gr.name}`
+      })), acts.length) : null,
       g.length ? group('補助案', g.slice(0, LIMIT).map((x) => ({
         href: url(`html/grant.html?id=${encodeURIComponent(x.id)}`), main: x.name, sub: x.agency
       })), g.length) : null

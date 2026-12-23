@@ -137,7 +137,7 @@ export function confirmDialog(message, options = {}) {
 export function statusBadge(status) {
   const map = {
     有效: 'ok', 待續繳: 'warn', 停繳: 'muted', 退會: 'muted', 除籍: 'muted', 歿: 'muted', 正常: 'ok',
-    申請中: 'warn', 未通過: 'muted', 正式: 'ok', 執行中: 'ok', 已送件: 'warn', 已結案: 'muted', 作廢: 'danger', 待確認: 'warn', 補發: 'warn', 待整理: 'warn', 已整理: 'ok', 已捨棄: 'muted'
+    申請中: 'warn', 未通過: 'muted', 正式: 'ok', 執行中: 'ok', 已送件: 'warn', 已結案: 'muted', 作廢: 'danger', 待確認: 'warn', 補發: 'warn', 待整理: 'warn', 已整理: 'ok', 已捨棄: 'muted', 逾期未交: 'danger', 待收領據: 'warn', 待交報告: 'warn', 待撥款: 'warn', 已核定: 'ok'
   };
   const kind = map[/** @type {keyof typeof map} */ (status)] ?? 'muted';
   return el('span', { class: `badge badge-${kind}`, text: status });

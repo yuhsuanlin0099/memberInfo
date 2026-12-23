@@ -4,6 +4,7 @@
 import { startPage, url } from '../app.js';
 import { grantStatus, dueText, NSTC_TEMPLATE, GRANT_CHECKLIST } from '../finance.js';
 import { saveGrant, newId } from '../store.js';
+import { NSTC_INDICATORS } from '../grantwork.js';
 import { todayIso, toRoc, rocYearRange } from '../dates.js';
 import { currentRocYear } from '../logic.js';
 import { el, $, td, statusBadge, formatNumber, toast } from '../ui.js';
@@ -60,7 +61,9 @@ startPage('grants', ({ ledger, grants }) => {
       periodStart: ps, periodEnd: pe, payMode: /** @type {'結案歸墊'|'先請撥後結報'} */ (payMode.value),
       items: useTemplate.checked ? NSTC_TEMPLATE.map((t) => ({ ...t, applied: 0, approved: 0 })) : [],
       projectNo: '', serialNo: '', pi: '', officer: '', reportType: '', checklist: GRANT_CHECKLIST.map((c) => ({ ...c, doneAt: '' })),
-      status: /** @type {const} */ ('執行中'), note: '', rev: 0
+      status: /** @type {const} */ ('執行中'), note: '',
+      activities: [], indicators: useTemplate.checked ? NSTC_INDICATORS.map((i) => ({ ...i })) : [],
+      report: { situation: '', performance: '', difficulty: '', suggestion: '' }, rev: 0
     };
     saveGrant(grant, { isNew: true })
       .then((saved) => window.location.assign(url(`html/grant.html?id=${encodeURIComponent(saved.id)}`)))
@@ -71,7 +74,10 @@ startPage('grants', ({ ledger, grants }) => {
   });
 
   $('#main').append(
-    el('h1', { text: '補助案' }),
+    el('div', { class: 'section-head' }, [el('h1', { text: '補助案' }), el('div', { class: 'actions no-print' }, [
+      el('a', { class: 'btn', href: url('html/subsidies.html'), text: '學會對外補助（受補助單位）' }),
+      el('a', { class: 'btn', href: url('html/docs.html?category=' + encodeURIComponent('國科會補助案')), text: '補助案文件' })
+    ])]),
     rows.length
       ? el('div', { class: 'table-wrap' }, [el('table', { class: 'table table-cards' }, [
         el('thead', {}, [el('tr', {}, ['補助案', '期間', '核定', '已支用', '執行率', '已撥款', '結報期限', '狀態'].map((h) => el('th', { scope: 'col', text: h })))]),

@@ -20,6 +20,7 @@ const NAV = Object.freeze([
   { href: 'html/receipts.html', label: '收據', id: 'receipts' },
   { href: 'html/grants.html', label: '補助案', id: 'grants' },
   { href: 'html/reports.html', label: '報表', id: 'reports' },
+  { href: 'html/docs.html', label: '文件', id: 'docs' },
   { href: 'html/import.html', label: '匯入明細', id: 'import' },
   { href: 'html/settings.html', label: '設定', id: 'settings' }
 ]);

@@ -248,15 +248,21 @@ startPage('print', (snapshot) => {
     return pages;
   };
 
+  // 半年結報：只取這段期間的補助案收支（網址參數 since、until，ISO 日期）
+  const since = /^\d{4}-\d{2}-\d{2}$/u.test(queryParam('since')) ? queryParam('since') : '';
+  const until = /^\d{4}-\d{2}-\d{2}$/u.test(queryParam('until')) ? queryParam('until') : '';
+  const grantLedger = since || until ? ledger.filter((e) => !e.fund || ((!since || e.date >= since) && (!until || e.date <= until))) : ledger;
+  const rangeText = since || until ? `${since ? fmtDate(since) : '計畫開始'} 至 ${until ? fmtDate(until) : '計畫結束'}` : '';
+
   /**
    * 補助案收支明細報告表。
    * @param {Grant} g
    * @returns {HTMLElement}
    */
   const grantReport = (g) => {
-    const st = grantStatus(g, ledger);
+    const st = grantStatus(g, grantLedger);
     return page('計畫經費收支明細報告表', [
-      kv([['補助機關', g.agency], ['計畫名稱', g.name], ['計畫編號', g.projectNo], ['計畫主持人', g.pi], ['核定函文號', g.docNo], ['執行期間', `${fmtDate(g.periodStart)} 至 ${fmtDate(g.periodEnd)}`],
+      kv([['補助機關', g.agency], ['計畫名稱', g.name], ['計畫編號', g.projectNo], ['計畫主持人', g.pi], ['核定函文號', g.docNo], ['執行期間', `${fmtDate(g.periodStart)} 至 ${fmtDate(g.periodEnd)}`], ...(/** @type {[string, string][]} */ (rangeText ? [['本次結報期間', rangeText]] : [])),
         ['執行單位', `${ORG_NAME}（統一編號 ${ORG_TAX_ID}）`], ['核定金額', `${formatNumber(g.approvedAmount)} 元`]]),
       grid(['補助項目', '細項', '核定金額', '實支金額', '結餘', '說明'], [
         ...st.items.map((s) => [s.item.group, s.item.name, s.item.approved, s.spent, s.remaining, '']),
@@ -274,10 +280,10 @@ startPage('print', (snapshot) => {
    * @returns {HTMLElement}
    */
   const grantList = (g) => {
-    const children = [kv([['計畫名稱', g.name], ['執行期間', `${fmtDate(g.periodStart)} 至 ${fmtDate(g.periodEnd)}`]])];
+    const children = [kv([['計畫名稱', g.name], ['執行期間', `${fmtDate(g.periodStart)} 至 ${fmtDate(g.periodEnd)}`], ...(/** @type {[string, string][]} */ (rangeText ? [['本次結報期間', rangeText]] : []))])];
     let seq = 0;
     for (const item of g.items) {
-      const list = ledger.filter((e) => e.status === 'normal' && e.kind === 'expense' && e.fund === g.id && e.grantItem === item.code).sort(compareEntries);
+      const list = grantLedger.filter((e) => e.status === 'normal' && e.kind === 'expense' && e.fund === g.id && e.grantItem === item.code).sort(compareEntries);
       if (list.length === 0) {
         continue;
       }
@@ -301,7 +307,7 @@ startPage('print', (snapshot) => {
   const grantCovers = (g) => {
     let seq = 0;
     return g.items.map((item) => {
-      const list = ledger.filter((e) => e.status === 'normal' && e.kind === 'expense' && e.fund === g.id && e.grantItem === item.code);
+      const list = grantLedger.filter((e) => e.status === 'normal' && e.kind === 'expense' && e.fund === g.id && e.grantItem === item.code);
       const first = seq + 1;
       seq += list.length;
       return page('支用單據分類封面', [kv([
@@ -317,7 +323,7 @@ startPage('print', (snapshot) => {
    * @returns {HTMLElement}
    */
   const grantClaim = (g) => {
-    const st = grantStatus(g, ledger);
+    const st = grantStatus(g, grantLedger);
     const amount = g.payMode === '結案歸墊' ? st.receivable : Math.min(st.spent, g.approvedAmount) - st.disbursed;
     return page('領款收據', [
       el('p', { class: 'doc-text', text: `茲收到 ${g.agency} 補助「${g.name}」經費新臺幣 ${toChineseAmount(Math.max(0, amount))}（${formatNumber(Math.max(0, amount))} 元）。` }),

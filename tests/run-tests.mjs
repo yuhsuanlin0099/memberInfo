@@ -11,6 +11,7 @@ import * as R from '../js/receipts.js';
 import * as M from '../js/remind.js';
 import { imagesToPdf, jpegSize } from '../js/pdf.js';
 import * as MT from '../js/meeting.js';
+import * as GW from '../js/grantwork.js';
 
 let passed = 0;
 /**
@@ -364,6 +365,54 @@ test('會員大會報表：說明欄、去姓名、預算增減', () => {
   assert.equal(ch.net, 60000 - 40000);
   assert.equal(ch.projected, 355385 + 20000);
   assert.equal(MT.rocText('2027-11-10'), '116 年 11 月 10 日');
+});
+
+test('補助案：活動紀錄、指標、期末報告草稿', () => {
+  const a1 = GW.normalizeActivity({ id: 'A1', name: '創作研究講座', date: '2027-03-05', type: '講座', indicators: ['K1', 'K4'], people: { total: 60, foreign: 1, students: 30 }, experts: 2, summary: '邀請學者分享創作研究方法。', effect: '參與者回饋佳。', difficulty: '' });
+  const a2 = GW.normalizeActivity({ id: 'A2', name: '期刊徵件', date: '2027-06-01', type: '期刊徵件', indicators: ['K5'], quantity: 3 });
+  const indicators = GW.NSTC_INDICATORS.map((i) => ({ ...i }));
+  const p = GW.indicatorProgress(indicators, [a1, a2]);
+  assert.deepEqual(p.map((x) => x.actual), [1, 0, 0, 2, 3]);
+  assert.deepEqual(GW.overdueRecords([a1, a2], '2027-03-20').map((a) => a.id), ['A1']);
+  assert.deepEqual(GW.overdueRecords([{ ...a1, done: true }], '2027-03-20'), []);
+  const grant = {
+    id: 'G1', name: '測試計畫', agency: '國科會', docNo: '', approvedAmount: 100000, appliedAmount: 0, periodStart: '2027-01-01', periodEnd: '2027-12-31',
+    payMode: /** @type {const} */ ('結案歸墊'), items: [{ code: 'A1', group: '學術推廣活動費', name: '人力費', applied: 0, approved: 100000 }],
+    projectNo: '', serialNo: '', pi: '', officer: '', reportType: '', checklist: [], status: /** @type {const} */ ('執行中'), note: '', rev: 0,
+    activities: [a1, a2], indicators, report: { situation: '', performance: '', difficulty: '', suggestion: '自訂建議' }
+  };
+  const d = GW.finalReportDraft(grant, [entry({ id: 'e', kind: 'expense', fund: 'G1', grantItem: 'A1', amount: 40000 })]);
+  assert.ok(d.situation.includes('共辦理 2 場活動'));
+  assert.ok(d.situation.includes('1. 創作研究講座（116/3/5'));
+  assert.ok(d.performance.includes('已達成 2 項'));
+  assert.ok(d.performance.includes('經費執行率 40%'));
+  assert.equal(d.difficulty, '本計畫執行順利，無重大困難。');
+  assert.equal(d.suggestion, '自訂建議');
+  assert.ok(GW.finalReportDoc(grant, d, '學會').includes('<h2>四、未來政策或計畫相關建議</h2><p>自訂建議</p>'));
+});
+
+test('對外補助：狀態、期限、預填文件跳脫', () => {
+  const s = GW.normalizeSubsidy({ id: 'S1', year: 116, category: '學術交流相關活動', unit: '臺藝大<視傳>', activity: '研討會', activityDate: '2027-10-20', amount: 20000 });
+  assert.equal(GW.subsidyDue(s), '2027-12-20');
+  assert.equal(GW.subsidyStatus(s, '2027-09-01'), '已核定');
+  assert.equal(GW.subsidyStatus(s, '2027-11-01'), '待撥款');
+  assert.equal(GW.subsidyStatus({ ...s, entryId: 'L1' }, '2027-11-01'), '待交報告');
+  assert.equal(GW.subsidyStatus({ ...s, entryId: 'L1' }, '2027-12-21'), '逾期未交');
+  assert.equal(GW.subsidyStatus({ ...s, reportReceivedOn: '2027-11-01', voucherReceivedOn: '2027-11-02' }, '2028-01-01'), '已結案');
+  assert.equal(GW.subsidyStatus({ ...s, reportReceivedOn: '2027-11-01' }, '2028-01-01'), '待收領據');
+  const doc = GW.subsidyReportDoc(s, { org: '學會', taxId: '14699153', email: 'a@b.c' });
+  assert.ok(doc.includes('臺藝大&lt;視傳&gt;'));
+  assert.ok(!doc.includes('<視傳>'));
+  assert.ok(doc.includes('貳萬元整'));
+  assert.ok(doc.includes('■ 學術交流相關活動'));
+});
+
+test('文件櫃：網址檢查', () => {
+  assert.ok(GW.isSafeUrl('https://drive.google.com/file/d/abc/view'));
+  assert.ok(!GW.isSafeUrl('javascript:alert(1)'));
+  assert.ok(!GW.isSafeUrl('http://example.com'));
+  assert.equal(GW.driveIdFromUrl('https://drive.google.com/file/d/12y1eCL-SnDD5hzcbs98NHIGT9qR3KnlK/view?usp=drivesdk'), '12y1eCL-SnDD5hzcbs98NHIGT9qR3KnlK');
+  assert.equal(GW.normalizeDoc({ title: 'x', category: '亂寫' }).category, '其他');
 });
 
 console.log(`\n全部通過（${passed} 項）`);

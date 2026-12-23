@@ -1527,3 +1527,83 @@ a.btn {
     flex-wrap: wrap;
   }
 }
+
+/* ── 第三版：活動紀錄、文件櫃、對外補助、期末報告 ── */
+.activity-list,
+.doc-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-list li,
+.doc-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.doc-list li {
+  display: block;
+}
+
+.doc-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: 600;
+}
+
+.activity-list li:last-child,
+.doc-list li:last-child {
+  border-bottom: none;
+}
+
+.activity-photos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: var(--space-3);
+  margin: var(--space-3) 0;
+}
+
+.activity-photos figure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+}
+
+.activity-photos img {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: var(--radius);
+  background: var(--color-muted-bg);
+}
+
+fieldset.checks {
+  margin: var(--space-3) 0;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+fieldset.checks legend {
+  padding: 0 var(--space-1);
+  font-weight: 600;
+}
+
+.report-text {
+  width: 100%;
+  min-height: 12em;
+  font-family: var(--font);
+  line-height: 1.7;
+}
+
+.subsidy-card.is-urgent {
+  border-color: var(--color-danger);
+}

@@ -5,6 +5,7 @@ import { startPage, url } from '../app.js';
 import { currentRocYear, paymentStatus, yearStats } from '../logic.js';
 import { accountBalances, grantStatus, dueText, daysLeft, yearDeadlines, icsCalendar, daysSinceReconcile } from '../finance.js';
 import { unreceiptedIncome } from '../receipts.js';
+import { pendingActivityRecords, subsidyStatus, subsidyDue } from '../grantwork.js';
 import { download } from '../export.js';
 import { todayIso, toRoc, daysBetween } from '../dates.js';
 import { el, $, td, formatNumber, append } from '../ui.js';
@@ -66,6 +67,13 @@ startPage('dashboard', ({ members, ledger, grants, receipts, inbox, settings }) 
   if (pendingMembers) {
     todos.push([`${pendingMembers} 位會員待確認或入會審核中`, url('html/members.html?status=待確認')]);
   }
+  for (const { grant: g, activity: a } of pendingActivityRecords(grants, todayIso())) {
+    todos.push([`活動紀錄還沒填完：${a.name}（${g.name.slice(0, 12)}）`, url(`html/activity.html?grant=${encodeURIComponent(g.id)}&id=${encodeURIComponent(a.id)}`)]);
+  }
+  const lateSubsidies = settings.subsidies.filter((s) => subsidyStatus(s, todayIso()) === '逾期未交');
+  if (lateSubsidies.length) {
+    todos.push([`${lateSubsidies.length} 筆對外補助的結案報告逾期未交`, url('html/subsidies.html')]);
+  }
 
   const grantCards = grants.filter((g) => g.status !== '已結案').map((g) => {
     const st = grantStatus(g, ledger);
@@ -81,8 +89,12 @@ startPage('dashboard', ({ members, ledger, grants, receipts, inbox, settings }) 
   });
 
   // 近期行事曆（今天起 60 天內，加上已過期 14 天內）
-  const deadlines = [...yearDeadlines(grants, settings.calendar, year), ...yearDeadlines(grants, [], year + 1)]
-    .filter((d, i, arr) => arr.findIndex((x) => x.date === d.date && x.title === d.title) === i);
+  const subsidyDeadlines = settings.subsidies
+    .filter((s) => !s.reportReceivedOn && subsidyDue(s))
+    .map((s) => ({ date: subsidyDue(s), title: `${s.unit}「${s.activity}」結案報告期限`, href: 'html/subsidies.html' }));
+  const deadlines = [...yearDeadlines(grants, settings.calendar, year), ...yearDeadlines(grants, [], year + 1), ...subsidyDeadlines]
+    .filter((d, i, arr) => arr.findIndex((x) => x.date === d.date && x.title === d.title) === i)
+    .sort((x, y) => x.date.localeCompare(y.date));
   const soon = deadlines.filter((d) => {
     const n = daysBetween(today, d.date);
     return n >= -14 && n <= 60;

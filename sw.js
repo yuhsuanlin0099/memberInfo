@@ -6,7 +6,7 @@
  * - 先用網路拿最新版，失敗（沒網路）才用快取，避免新舊程式混在一起。
  * - 不快取任何會員或財務資料（那些來自 Firestore，不經過這裡）；網址的查詢字串（搜尋字）也不存。
  */
-const CACHE = 'memberInfo-shell-v2';
+const CACHE = 'memberInfo-shell-v3';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(['./', './index.html', './css/style.css'])).then(() => self.skipWaiting()));

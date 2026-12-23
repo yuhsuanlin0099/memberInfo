@@ -169,6 +169,9 @@ export async function ensureFolder(path) {
  * @returns {Promise<{id: string, name: string}>}
  */
 export async function uploadFile(blob, name, folderId, mime) {
+  if (blob.size > 5 * 1024 * 1024) {
+    return uploadLarge(blob, name, folderId, mime);
+  }
   const boundary = `memberInfo${crypto.randomUUID().replace(/-/gu, '')}`;
   const metadata = JSON.stringify({ name, parents: [folderId], mimeType: mime });
   const body = new Blob([
@@ -182,6 +185,31 @@ export async function uploadFile(blob, name, folderId, mime) {
     headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
     body
   });
+  return response.json();
+}
+
+/**
+ * 大檔（超過 5 MB）用續傳上傳：先建立上傳工作階段，再送出內容。
+ * @param {Blob} blob
+ * @param {string} name
+ * @param {string} folderId
+ * @param {string} mime
+ * @returns {Promise<{id: string, name: string}>}
+ */
+async function uploadLarge(blob, name, folderId, mime) {
+  const start = await driveFetch(`${UPLOAD}?uploadType=resumable&fields=id,name`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': mime, 'X-Upload-Content-Length': String(blob.size) },
+    body: JSON.stringify({ name, parents: [folderId], mimeType: mime })
+  });
+  const session = start.headers.get('Location');
+  if (!session || !session.startsWith('https://www.googleapis.com/')) {
+    throw new Error('雲端硬碟沒有回傳上傳位置，請改用雲端硬碟網頁上傳，再把連結貼到系統。');
+  }
+  const response = await fetch(session, { method: 'PUT', headers: { 'Content-Type': mime }, body: blob });
+  if (!response.ok) {
+    throw new Error(`上傳失敗（${response.status}）`);
+  }
   return response.json();
 }
 

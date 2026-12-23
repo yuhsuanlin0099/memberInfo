@@ -34,4 +34,4 @@ export const ORG_NAME = '中華民國基礎造形學會';
 export const ORG_TAX_ID = '14699153';
 
 /** 程式版本（設定頁會顯示）。 */
-export const APP_VERSION = '2.2.0（2026-12-23）';
+export const APP_VERSION = '2.3.0（2026-12-23）';

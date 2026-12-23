@@ -111,6 +111,9 @@ import { rocYearOf, rocYearRange, addMonths, daysBetween, isValidIso, parseDateI
  * @property {{key: string, label: string, doneAt: string}[]} checklist 檢查清單（doneAt 空白＝未完成）
  * @property {'執行中'|'已送件'|'已結案'} status
  * @property {string} note
+ * @property {import('./grantwork.js').Activity[]} activities 活動紀錄（邊做邊寫，年底產生期末報告）
+ * @property {import('./grantwork.js').Indicator[]} indicators 績效指標
+ * @property {import('./grantwork.js').ReportText} report 期末報告手動修改的段落
  * @property {number} rev
  */
 

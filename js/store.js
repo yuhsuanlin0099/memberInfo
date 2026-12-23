@@ -9,6 +9,7 @@
  * - 每次存檔都用交易（transaction）確認資料沒有被別的裝置改過（rev 版本號），避免互相覆蓋。
  * - 每次新增、修改、作廢、刪除都寫一筆操作紀錄（audit），記錄時間、帳號與改了什麼。
  */
+import { normalizeActivity, normalizeIndicator, normalizeDoc, normalizeSubsidy } from './grantwork.js';
 import {
   initializeApp, getAuth, setPersistence, browserLocalPersistence, GoogleAuthProvider,
   signInWithPopup, signOut, onAuthStateChanged,
@@ -98,6 +99,9 @@ import { DEFAULT_SUBJECTS, ACCOUNTS, GRANT_CHECKLIST } from './finance.js';
  * @property {{chair: string, secretary: string, treasurer: string, supervisor: string}} officers 簽名欄上的理事長、秘書長、財務長、常務監事
  * @property {Record<string, Record<string, string>>} reportNotes 會員大會報表的說明文字（民國年 → 鍵 → 文字；空白用自動產生）
  * @property {Record<string, {board: string, supervisor: string, assembly: string}>} approvals 決算審核日期（民國年 → 理監事會、監事審核、會員大會）
+ * @property {import('./grantwork.js').DocItem[]} documents 文件櫃（只存雲端硬碟連結）
+ * @property {string} docFolderUrl 文件櫃的雲端硬碟資料夾網址
+ * @property {import('./grantwork.js').Subsidy[]} subsidies 學會對外補助（受補助單位與結案報告）
  */
 
 /** @returns {Settings} */
@@ -133,7 +137,10 @@ export function defaultSettings() {
     remindTemplates: {},
     officers: { chair: '', secretary: '', treasurer: '', supervisor: '' },
     reportNotes: {},
-    approvals: {}
+    approvals: {},
+    documents: [],
+    docFolderUrl: '',
+    subsidies: []
   };
 }
 
@@ -390,6 +397,12 @@ export function normalizeGrant(id, d) {
       : GRANT_CHECKLIST.map((c) => ({ ...c, doneAt: '' })),
     status: ['執行中', '已送件', '已結案'].includes(d.status) ? d.status : '執行中',
     note: str(d.note),
+    activities: Array.isArray(d.activities) ? d.activities.map(normalizeActivity) : [],
+    indicators: Array.isArray(d.indicators) ? d.indicators.map(normalizeIndicator) : [],
+    report: {
+      situation: str(d.report?.situation), performance: str(d.report?.performance),
+      difficulty: str(d.report?.difficulty), suggestion: str(d.report?.suggestion)
+    },
     rev: Number.isInteger(d.rev) ? d.rev : 0
   };
 }
@@ -487,6 +500,9 @@ export function normalizeSettings(data) {
   merged.officers = { ...base.officers, ...(data.officers ?? {}) };
   merged.reportNotes = merged.reportNotes && typeof merged.reportNotes === 'object' ? merged.reportNotes : {};
   merged.approvals = merged.approvals && typeof merged.approvals === 'object' ? merged.approvals : {};
+  merged.documents = Array.isArray(merged.documents) ? merged.documents.map(normalizeDoc) : [];
+  merged.docFolderUrl = typeof merged.docFolderUrl === 'string' ? merged.docFolderUrl : '';
+  merged.subsidies = Array.isArray(merged.subsidies) ? merged.subsidies.map(normalizeSubsidy) : [];
   delete /** @type {Record<string, unknown>} */ (merged).printYear;
   return /** @type {Settings} */ (merged);
 }

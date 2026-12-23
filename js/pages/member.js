@@ -306,6 +306,23 @@ startPage('members', ({ members, ledger, receipts, settings }) => {
         return;
       }
       const sum = added.reduce((s, p) => s + (p.amount ?? 0), 0);
+      /**
+       * 預繳以後年度的部分記成預收，到該年度才算收入。
+       * @param {string} entryDate
+       * @param {{year: number, amount: number}[]} existing
+       * @returns {{year: number, amount: number}[]}
+       */
+      const deferralsFor = (entryDate, existing) => {
+        const y = rocYearOf(entryDate);
+        /** @type {Map<number, number>} */
+        const map = new Map(existing.map((d) => [d.year, d.amount]));
+        for (const p of added) {
+          if (p.year > y && (p.amount ?? 0) > 0) {
+            map.set(p.year, (map.get(p.year) ?? 0) + (p.amount ?? 0));
+          }
+        }
+        return [...map].map(([year, amount]) => ({ year, amount })).sort((a, b) => a.year - b.year);
+      };
       submit.setAttribute('disabled', '');
       (async () => {
         let ledgerId = '';
@@ -320,7 +337,7 @@ startPage('members', ({ members, ledger, receipts, settings }) => {
             counterparty: member.name, taxId: '', voucherType: ledgerAccount.value.includes('劃撥') ? '劃撥存款單' : ledgerAccount.value === '現金袋' ? '收據' : '轉帳／存簿紀錄',
             voucherNo: receiptNo.value.trim(), voucherAmount: null, diffReason: '', advance: null, memberKey: member.key, assetKey: '',
             summary: `${member.name} ${added.map((p) => `${p.year}${p.item}`).join('、')}`, note: note.value.trim(), attachments: [],
-            status: 'normal', voidReason: '', importKey: '', currency: '', foreignAmount: null, rate: '', withholding: null, inboxId: '', createdAt: '', createdBy: '', updatedAt: '', updatedBy: '', rev: 0
+            status: 'normal', voidReason: '', importKey: '', currency: '', foreignAmount: null, rate: '', withholding: null, inboxId: '', deferrals: deferralsFor(paidOnIso, []), feeType: '', createdAt: '', createdBy: '', updatedAt: '', updatedBy: '', rev: 0
           };
           const saved = await saveEntry(entry, { isNew: true });
           ledger.push(saved);
@@ -333,8 +350,9 @@ startPage('members', ({ members, ledger, receipts, settings }) => {
           if (target.amount !== sum && !(await confirmDialog(`收入金額 ${formatNumber(target.amount)} 元與繳費合計 ${formatNumber(sum)} 元不同，仍要連結嗎？`, { okText: '連結' }))) {
             throw new Error('已取消。');
           }
-          if (target.subject !== 'I1' || target.memberKey !== member.key) {
-            const updated = await saveEntry({ ...target, subject: 'I1', memberKey: member.key, counterparty: target.counterparty || member.name }, { reason: '連結會員繳費' });
+          const deferrals = deferralsFor(target.date, target.deferrals);
+          if (target.subject !== 'I1' || target.memberKey !== member.key || JSON.stringify(deferrals) !== JSON.stringify(target.deferrals)) {
+            const updated = await saveEntry({ ...target, subject: 'I1', memberKey: member.key, counterparty: target.counterparty || member.name, deferrals }, { reason: '連結會員繳費' });
             ledger[ledger.findIndex((e) => e.id === updated.id)] = updated;
           }
           ledgerId = target.id;

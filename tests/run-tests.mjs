@@ -10,6 +10,7 @@ import { buildXlsx, buildCsv, crc32 } from '../js/export.js';
 import * as R from '../js/receipts.js';
 import * as M from '../js/remind.js';
 import { imagesToPdf, jpegSize } from '../js/pdf.js';
+import * as MT from '../js/meeting.js';
 
 let passed = 0;
 /**
@@ -39,7 +40,7 @@ function entry(over) {
     id: 'x', no: '', date: '2027-01-10', kind: 'expense', amount: 100, account: '郵局存簿', toAccount: '', subject: 'E1', fund: '', grantItem: '',
     project: '', handler: '王', payMethod: '轉帳／匯款', counterparty: '', taxId: '', voucherType: '', voucherNo: '', voucherAmount: null, diffReason: '',
     advance: null, memberKey: '', assetKey: '', summary: '測試', note: '', attachments: [], status: 'normal', voidReason: '', importKey: '',
-    currency: '', foreignAmount: null, rate: '', withholding: null, inboxId: '', createdAt: '', createdBy: '', updatedAt: '', updatedBy: '', rev: 0, ...over
+    currency: '', foreignAmount: null, rate: '', withholding: null, inboxId: '', deferrals: [], feeType: '', createdAt: '', createdBy: '', updatedAt: '', updatedBy: '', rev: 0, ...over
   };
 }
 const accounts = ['郵局存簿', '郵政劃撥', '現金袋'];
@@ -308,6 +309,61 @@ test('會費催繳：分群、範本、成效', () => {
   const reminded = { ...base, reminders: [{ at: '2027-01-05T00:00:00Z', year: 116, channel: 'LINE', template: 'notice' }], payments: [pay(115), pay(116, '2027-01-20')] };
   const st = M.remindStats([reminded, { ...base, key: 'M2', reminders: [{ at: '2027-01-05T00:00:00Z', year: 116, channel: 'Email', template: 'notice' }] }], 116);
   assert.deepEqual([st.reminded, st.paidAfter, st.byChannel.LINE.paidAfter, st.byChannel.Email.paidAfter], [2, 1, 1, 0]);
+});
+
+test('預收會費：預繳明年的部分不算今年收入，到該年度才算', () => {
+  const e = entry({ id: 'P1', date: '2027-03-01', kind: 'income', subject: 'I1', amount: 3000, deferrals: [{ year: 117, amount: 1500 }, { year: 118, amount: 1500 }] });
+  assert.equal(F.subjectTotals([e], 116).I1, 0);
+  assert.equal(F.subjectTotals([e], 117).I1, 1500);
+  assert.equal(F.subjectTotals([e], 118).I1, 1500);
+  const half = entry({ id: 'P2', date: '2027-03-01', kind: 'income', subject: 'I1', amount: 3000, deferrals: [{ year: 117, amount: 1500 }] });
+  assert.equal(F.subjectTotals([half], 116).I1, 1500);
+  const errs = F.checkEntry({ ...half, deferrals: [{ year: 117, amount: 5000 }] }, { entries: [], grants: [], closedYears: [], subjects: F.DEFAULT_SUBJECTS, accounts: ['郵局存簿'] }).errors;
+  assert.ok(errs.some((x) => x.includes('預收')));
+});
+
+test('手續費：猜被扣手續費、年度統計', () => {
+  assert.deepEqual(F.guessFeeShortfall(1485, [1500, 3000]), { expected: 1500, fee: 15 });
+  assert.equal(F.guessFeeShortfall(1500, [1500]), null);
+  assert.equal(F.guessFeeShortfall(1300, [1500]), null);
+  const list = [
+    entry({ id: 'a', date: '2027-01-02', kind: 'expense', amount: 30, subject: 'E4', feeType: '付款', summary: '匯費' }),
+    entry({ id: 'b', date: '2027-01-03', kind: 'expense', amount: 15, subject: 'E4', feeType: '收款', summary: 'x' }),
+    entry({ id: 'c', date: '2027-01-04', kind: 'expense', amount: 10, subject: 'E4', summary: '跨行手續費' })
+  ];
+  assert.deepEqual(F.feeSummary(list, 116).map((r) => [r.type, r.amount]), [['付款', 30], ['收款', 15], ['未分類', 10]]);
+});
+
+test('LINE 繳費訊息解析', () => {
+  const r = F.parseLineMessage('老師好，我是王小明，已匯款 1,500 元會費，帳號末五碼 12345，1/20 轉帳', [{ key: 'M1', name: '王小明' }], new Date('2027-02-01'));
+  assert.deepEqual([r.date, r.amount, r.memberKey, r.last5, r.subject], ['2027-01-20', 1500, 'M1', '12345', 'I1']);
+  const r2 = F.parseLineMessage('116.3.5 匯 NT$3500 參展費', [], new Date('2027-04-01'));
+  assert.deepEqual([r2.date, r2.amount, r2.subject], ['2027-03-05', 3500, 'I3']);
+});
+
+test('會員大會報表：說明欄、去姓名、預算增減', () => {
+  assert.equal(MT.stripNames('王小明 講師費', ['王小明']), '講師費');
+  const subject = { code: 'E4', name: '學會事務運作', kind: 'expense', group: 'A 學會運作' };
+  const list = [
+    entry({ id: '1', kind: 'expense', amount: 12960, summary: '場地租借費' }),
+    entry({ id: '2', kind: 'expense', amount: 30, summary: '匯款手續費' }),
+    entry({ id: '3', kind: 'expense', amount: 30, summary: '匯款手續費' }),
+    entry({ id: '4', kind: 'expense', amount: 2000, summary: '陳老師講師費', counterparty: '陳老師', withholding: { type: '9A', gross: 2000, tax: 0, nhi: 0 } })
+  ];
+  const lines = MT.autoNote(/** @type {any} */ (subject), list, []);
+  assert.equal(lines[0], '場地租借費 12,960');
+  assert.ok(lines.includes('講師費（1 位）2,000'));
+  assert.ok(lines.includes('匯款手續費 2 次，60'));
+  const inc = MT.autoNote(/** @type {any} */ ({ code: 'I1', name: '會費', kind: 'income', group: '收入' }), [entry({ id: 'x', kind: 'income', memberKey: 'M1' }), entry({ id: 'y', kind: 'income', memberKey: 'M2' })], []);
+  assert.deepEqual(inc, ['2 位會員繳費（2 筆）']);
+  const settings = { subjects: F.DEFAULT_SUBJECTS, budgets: { 116: { I1: 60000, E9: 20000, E5: 20000 }, 115: { I1: 90000, E9: 50000, E10: 8000, E5: 20000 } }, reportNotes: { 116: { 'why:I1': '依預估會員繳費收入調整編列' } } };
+  const ch = MT.budgetChanges(/** @type {any} */ (settings), 116, 355385);
+  assert.equal(ch.income[0].text, '入會費、年費：由 90,000 元調整為 60,000 元，減列 30,000 元，依預估會員繳費收入調整編列。');
+  assert.ok(ch.expense.some((c) => c.text.startsWith('會報：原編列 8,000 元，116 年度未再單獨編列')));
+  assert.deepEqual(ch.unchanged, ['理監事會議及會員大會']);
+  assert.equal(ch.net, 60000 - 40000);
+  assert.equal(ch.projected, 355385 + 20000);
+  assert.equal(MT.rocText('2027-11-10'), '116 年 11 月 10 日');
 });
 
 console.log(`\n全部通過（${passed} 項）`);

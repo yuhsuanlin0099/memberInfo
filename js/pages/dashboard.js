@@ -115,7 +115,8 @@ startPage('dashboard', ({ members, ledger, grants, receipts, inbox, settings }) 
     el('h1', { text: `總覽（${year} 年）` }),
     el('div', { class: 'actions no-print quick-actions' }, [
       el('a', { class: 'btn btn-primary btn-large', href: url('html/inbox.html'), text: '📷 先拍收據' }),
-      el('a', { class: 'btn btn-large', href: url('html/receipt.html'), text: '開收據' })
+      el('a', { class: 'btn btn-large', href: url('html/receipt.html'), text: '開收據' }),
+      el('a', { class: 'btn btn-large', href: url('html/summary.html'), text: '財務摘要' })
     ]),
     todos.length ? el('section', { class: 'card card-todo' }, [el('h2', { text: '待處理' }), el('ul', { class: 'plain-list' }, todos.map(([t, h]) => el('li', {}, [el('a', { href: h, text: t })])))]) : null,
     calendarSection,

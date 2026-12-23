@@ -122,7 +122,7 @@ startPage('members', ({ members, ledger, settings }) => {
           handler: '', payMethod: '', counterparty: trimmedName, taxId: '', voucherType: ledgerAccount.value.includes('劃撥') ? '劃撥存款單' : '轉帳／存簿紀錄',
           voucherNo: receiptNo.value.trim(), voucherAmount: null, diffReason: '', advance: null, memberKey: key, assetKey: '',
           summary: `${trimmedName} ${y}入會費、常年會費${applyStatus.value === '正式' ? '' : '（入會審核中）'}`, note: '', attachments: [],
-          status: 'normal', voidReason: '', importKey: '', currency: '', foreignAmount: null, rate: '', withholding: null, inboxId: '', createdAt: '', createdBy: '', updatedAt: '', updatedBy: '', rev: 0
+          status: 'normal', voidReason: '', importKey: '', currency: '', foreignAmount: null, rate: '', withholding: null, inboxId: '', deferrals: [], feeType: '', createdAt: '', createdBy: '', updatedAt: '', updatedBy: '', rev: 0
         }, { isNew: true });
         ledgerId = saved.id;
       }

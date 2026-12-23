@@ -10,7 +10,7 @@
  * - 每次新增、修改、作廢、刪除都寫一筆操作紀錄（audit），記錄時間、帳號與改了什麼。
  */
 import {
-  initializeApp, getAuth, setPersistence, browserSessionPersistence, GoogleAuthProvider,
+  initializeApp, getAuth, setPersistence, browserLocalPersistence, GoogleAuthProvider,
   signInWithPopup, signOut, onAuthStateChanged,
   getFirestore, doc, collection, getDoc, getDocs, writeBatch, increment, serverTimestamp,
   runTransaction, query, where
@@ -95,6 +95,9 @@ import { DEFAULT_SUBJECTS, ACCOUNTS, GRANT_CHECKLIST } from './finance.js';
  * @property {Reconciliation[]} reconciliations 每月對帳紀錄
  * @property {{date: string, title: string}[]} calendar 自訂行事曆事項
  * @property {Record<string, string>} remindTemplates 自訂催繳範本（空白用預設）
+ * @property {{chair: string, secretary: string, treasurer: string, supervisor: string}} officers 簽名欄上的理事長、秘書長、財務長、常務監事
+ * @property {Record<string, Record<string, string>>} reportNotes 會員大會報表的說明文字（民國年 → 鍵 → 文字；空白用自動產生）
+ * @property {Record<string, {board: string, supervisor: string, assembly: string}>} approvals 決算審核日期（民國年 → 理監事會、監事審核、會員大會）
  */
 
 /** @returns {Settings} */
@@ -127,14 +130,17 @@ export function defaultSettings() {
     giroName: '',
     reconciliations: [],
     calendar: [],
-    remindTemplates: {}
+    remindTemplates: {},
+    officers: { chair: '', secretary: '', treasurer: '', supervisor: '' },
+    reportNotes: {},
+    approvals: {}
   };
 }
 
 const CACHE_KEY = 'memberInfo.cache.v3';
 const BATCH_LIMIT = 400;
 
-export const isConfigured = !Object.values(firebaseConfig).includes('請填入');
+export const isConfigured = !Object.values(/** @type {Record<string, string>} */ (firebaseConfig)).includes('請填入');
 
 const app = isConfigured ? initializeApp(firebaseConfig) : null;
 const auth = app ? getAuth(app) : null;
@@ -173,12 +179,12 @@ export function watchAuth(callback) {
   onAuthStateChanged(auth, (user) => callback(user ? { email: user.email, displayName: user.displayName } : null));
 }
 
-/** 用 Google 帳號登入；登入狀態只保留在這個分頁。 */
+/** 用 Google 帳號登入；這台裝置記住登入（閒置超過設定時間會自動登出，見 app.js）。 */
 export async function login() {
   if (!auth) {
     throw new Error('尚未設定 Firebase（js/firebase-config.js）。');
   }
-  await setPersistence(auth, browserSessionPersistence);
+  await setPersistence(auth, browserLocalPersistence);
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
   await signInWithPopup(auth, provider);
@@ -339,6 +345,10 @@ export function normalizeEntry(id, d) {
       ? { type: str(d.withholding.type), gross: intOrNull(d.withholding.gross) ?? 0, tax: intOrNull(d.withholding.tax) ?? 0, nhi: intOrNull(d.withholding.nhi) ?? 0 }
       : null,
     inboxId: str(d.inboxId),
+    deferrals: Array.isArray(d.deferrals)
+      ? d.deferrals.map((/** @type {Record<string, any>} */ x) => ({ year: Number(x.year) || 0, amount: intOrNull(x.amount) ?? 0 })).filter((x) => x.year > 0 && x.amount > 0)
+      : [],
+    feeType: ['付款', '收款', '國外'].includes(d.feeType) ? d.feeType : '',
     createdAt: str(d.createdAt),
     createdBy: str(d.createdBy),
     updatedAt: str(d.updatedAt),
@@ -474,6 +484,9 @@ export function normalizeSettings(data) {
   merged.reconciliations = Array.isArray(merged.reconciliations) ? merged.reconciliations : [];
   merged.calendar = Array.isArray(merged.calendar) ? merged.calendar : [];
   merged.remindTemplates = merged.remindTemplates && typeof merged.remindTemplates === 'object' ? merged.remindTemplates : {};
+  merged.officers = { ...base.officers, ...(data.officers ?? {}) };
+  merged.reportNotes = merged.reportNotes && typeof merged.reportNotes === 'object' ? merged.reportNotes : {};
+  merged.approvals = merged.approvals && typeof merged.approvals === 'object' ? merged.approvals : {};
   delete /** @type {Record<string, unknown>} */ (merged).printYear;
   return /** @type {Settings} */ (merged);
 }

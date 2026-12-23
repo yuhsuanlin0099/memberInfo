@@ -64,6 +64,8 @@ import { rocYearOf, rocYearRange, addMonths, daysBetween, isValidIso, parseDateI
  * @property {string} rate 匯率（1 外幣 = ? 台幣），文字保存避免小數誤差
  * @property {Withholding|null} withholding 扣繳（付給個人的講師費、出席費、稿費等）
  * @property {string} inboxId 從「待整理收據」轉來時的來源
+ * @property {{year: number, amount: number}[]} deferrals 預收（例如預繳明年會費）：這筆收入中屬於以後年度（民國）的金額
+ * @property {''|'付款'|'收款'|'國外'} feeType 手續費類型（不是手續費為空字串）
  * @property {string} createdAt
  * @property {string} createdBy
  * @property {string} updatedAt
@@ -199,6 +201,14 @@ export const NSTC_TEMPLATE = Object.freeze([
 
 /** 補助款繳回用的補助項目代碼（不算支用，從已撥款扣除）。 */
 export const REFUND_ITEM = '__refund';
+
+/** 手續費類型。 */
+export const FEE_TYPES = Object.freeze([
+  { value: '', label: '不是手續費' },
+  { value: '付款', label: '付款手續費（學會匯款給別人）' },
+  { value: '收款', label: '收款被扣的手續費（劃撥、跨行匯入）' },
+  { value: '國外', label: '國外匯款費用（匯出費、電報費、中間行費）' }
+]);
 
 /** 手續費預設科目（本會慣例列在學會事務運作）。 */
 export const FEE_SUBJECT = 'E4';
@@ -419,6 +429,13 @@ export function checkEntry(e, ctx) {
       warnings.push(`外幣金額 × 匯率約 ${Math.round(e.foreignAmount * Number(e.rate)).toLocaleString('zh-TW')} 元，和台幣金額不同，請確認（含手續費時可忽略）。`);
     }
   }
+  const deferredSum = (e.deferrals ?? []).reduce((t, d) => t + d.amount, 0);
+  if (deferredSum > e.amount || (e.deferrals ?? []).some((d) => !Number.isInteger(d.amount) || d.amount <= 0)) {
+    errors.push('預收金額不正確（不能超過這筆收入）。');
+  }
+  if (e.fund && e.kind === 'expense' && (e.feeType || /手續費|匯費|電報費/u.test(e.summary))) {
+    warnings.push('手續費建議用學會經費支付，不要列在補助案（核定項目沒有手續費）。');
+  }
   if (e.withholding) {
     const w = e.withholding;
     if (!w.type) {
@@ -488,7 +505,19 @@ export function subjectTotals(entries, rocYear) {
     if (e.status === 'void' || e.kind === 'transfer' || !isValidIso(e.date) || rocYearOf(e.date) !== rocYear) {
       continue;
     }
-    totals[e.subject] = (totals[e.subject] ?? 0) + e.amount;
+    const later = (e.deferrals ?? []).filter((d) => d.year > rocYear).reduce((t, d) => t + d.amount, 0);
+    totals[e.subject] = (totals[e.subject] ?? 0) + e.amount - later;
+  }
+  // 以前年度收到、屬於今年的預收款（例如去年預繳的今年會費）
+  for (const e of entries) {
+    if (e.status === 'void' || !isValidIso(e.date) || rocYearOf(e.date) >= rocYear) {
+      continue;
+    }
+    for (const d of e.deferrals ?? []) {
+      if (d.year === rocYear) {
+        totals[e.subject] = (totals[e.subject] ?? 0) + d.amount;
+      }
+    }
   }
   return totals;
 }
@@ -713,6 +742,11 @@ export function balanceSheet(opening, entries, grants, subjects, accounts, asOfI
     } else if (net < 0) {
       liabilities.push({ name: `預收補助款（${g.name}）`, amount: -net });
     }
+  }
+  const asOfYear = rocYearOf(asOfIso);
+  const deferred = upTo.reduce((t, e) => t + (e.deferrals ?? []).filter((d) => d.year > asOfYear).reduce((x, d) => x + d.amount, 0), 0);
+  if (deferred > 0) {
+    liabilities.push({ name: '預收收入（預繳會費等）', amount: deferred });
   }
   const advances = upTo.filter((e) => e.kind === 'expense' && e.advance && (!e.advance.repaidOn || e.advance.repaidOn > asOfIso));
   const owed = advances.reduce((s, e) => s + e.amount, 0);
@@ -1266,4 +1300,84 @@ function crc32Hex(s) {
 export function daysSinceReconcile(list, todayIsoStr) {
   const last = [...list].map((r) => r.date).sort().at(-1);
   return last ? daysBetween(last, todayIsoStr) : Number.POSITIVE_INFINITY;
+}
+
+/**
+ * 手續費年度統計（依類型）。摘要有「手續費、匯費、電報費」但沒標類型的列為「未分類」。
+ * @param {readonly Entry[]} entries
+ * @param {number} rocYear
+ * @returns {{type: string, count: number, amount: number}[]}
+ */
+export function feeSummary(entries, rocYear) {
+  /** @type {Map<string, {type: string, count: number, amount: number}>} */
+  const map = new Map();
+  for (const e of entries) {
+    if (e.status === 'void' || e.kind !== 'expense' || !isValidIso(e.date) || rocYearOf(e.date) !== rocYear) {
+      continue;
+    }
+    const type = e.feeType || (/手續費|匯費|電報費/u.test(e.summary) ? '未分類' : '');
+    if (!type) {
+      continue;
+    }
+    const row = map.get(type) ?? { type, count: 0, amount: 0 };
+    row.count += 1;
+    row.amount += e.amount;
+    map.set(type, row);
+  }
+  const order = ['付款', '收款', '國外', '未分類'];
+  return [...map.values()].sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type));
+}
+
+/**
+ * 入帳金額比應收金額少一點時，猜是不是被扣了手續費。
+ * @param {number} received 實收
+ * @param {readonly number[]} expected 可能的應收金額（會費、參展費等）
+ * @param {number} [max] 最多幾元算手續費
+ * @returns {{expected: number, fee: number}|null}
+ */
+export function guessFeeShortfall(received, expected, max = 100) {
+  const hits = [...new Set(expected)].filter((x) => x > received && x - received <= max).sort((a, b) => a - b);
+  return hits.length ? { expected: hits[0], fee: hits[0] - received } : null;
+}
+
+/**
+ * 解析 LINE／簡訊的繳費訊息。
+ * @param {string} text
+ * @param {readonly {key: string, name: string}[]} members
+ * @param {Date} [now]
+ * @returns {{date: string, amount: number|null, counterparty: string, memberKey: string, last5: string, subject: string, summary: string}}
+ */
+export function parseLineMessage(text, members, now = new Date()) {
+  const t = text.replace(/[０-９]/gu, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/，/gu, ',');
+  const amountMatch = t.match(/(?:NT\$?|\$|新台幣|台幣)?\s*(\d{1,3}(?:,\d{3})+|\d{3,7})\s*(?:元|塊)/u) ?? t.match(/(?:NT\$|\$)\s*(\d{1,3}(?:,\d{3})+|\d{3,7})/u);
+  const amount = amountMatch ? Number(amountMatch[1].replace(/,/gu, '')) : null;
+  const last5Match = t.match(/(?:末|後)\s*[五5]\s*碼\D{0,4}(\d{5})/u) ?? t.match(/(?:帳號|帳戶)\D{0,6}(\d{5})(?!\d)/u);
+  let date = '';
+  const roc = t.match(/(\d{2,3})\s*[./年]\s*(\d{1,2})\s*[./月]\s*(\d{1,2})/u);
+  const md = t.match(/(?<![\d.])(\d{1,2})\s*[/月]\s*(\d{1,2})\s*(?:日|號)?/u);
+  const pad = (/** @type {number} */ n) => String(n).padStart(2, '0');
+  if (roc) {
+    const y = Number(roc[1]);
+    date = `${y > 1911 ? y : y + 1911}-${pad(Number(roc[2]))}-${pad(Number(roc[3]))}`;
+  } else if (md) {
+    const m = Number(md[1]);
+    const d = Number(md[2]);
+    let y = now.getFullYear();
+    if (m > now.getMonth() + 2) {
+      y -= 1;
+    }
+    date = `${y}-${pad(m)}-${pad(d)}`;
+  }
+  if (date && !isValidIso(date)) {
+    date = '';
+  }
+  const flat = t.replace(/\s/gu, '');
+  const member = [...members].filter((m) => m.name.length >= 2 && flat.includes(m.name)).sort((a, b) => b.name.length - a.name.length)[0];
+  const named = member ? member.name : (t.match(/我是\s*([\u4e00-\u9fff]{2,4}?)(?=[,，。、\s]|老師|同學|$)/u)?.[1] ?? '');
+  const subject = /展/u.test(t) ? 'I3' : /學報|審查|刊登|稿/u.test(t) ? 'I4' : /會費|年費|入會/u.test(t) || member ? 'I1' : '';
+  const label = subject === 'I1' ? (/入會/u.test(t) ? '入會費及常年會費' : '常年會費') : subject === 'I3' ? '參展費' : subject === 'I4' ? '學報審查及刊登費' : '收入';
+  return {
+    date, amount, counterparty: named, memberKey: member ? member.key : '', last5: last5Match ? last5Match[1] : '', subject,
+    summary: `${named ? `${named} ` : ''}${label}`.slice(0, 100)
+  };
 }

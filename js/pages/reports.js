@@ -3,7 +3,7 @@
  */
 import { startPage, url } from '../app.js';
 import { currentRocYear } from '../logic.js';
-import { budgetStatement, cashStatement, balanceSheet, subjectTotals, accountBalances, projectSummary, withholdingSummary, daysSinceReconcile } from '../finance.js';
+import { budgetStatement, cashStatement, balanceSheet, subjectTotals, accountBalances, projectSummary, withholdingSummary, daysSinceReconcile, feeSummary } from '../finance.js';
 import { saveSettings } from '../store.js';
 import { rocYearRange, rocYearOf, todayIso, toRoc } from '../dates.js';
 import { ledgerRows, memberRows, paymentRows } from '../reports.js';
@@ -196,8 +196,27 @@ startPage('reports', (snapshot) => {
         }).catch((error) => toast(`失敗：${error?.message ?? error}`, 'error'));
       });
     });
+    const ap = settings.approvals[String(year)] ?? { board: '', supervisor: '', assembly: '' };
+    const apBoard = dateInput(ap.board);
+    const apSup = dateInput(ap.supervisor);
+    const apAsm = dateInput(ap.assembly);
+    const apSave = el('button', { type: 'button', class: 'btn', text: '儲存審核日期' });
+    apSave.addEventListener('click', () => {
+      const v = { board: apBoard.read(), supervisor: apSup.read(), assembly: apAsm.read() };
+      if (v.board === null || v.supervisor === null || v.assembly === null) {
+        toast('日期格式不正確（民國年，例如 116/11/20）。', 'error');
+        return;
+      }
+      const next = { ...settings, approvals: { ...settings.approvals, [String(year)]: /** @type {{board: string, supervisor: string, assembly: string}} */ (v) } };
+      saveSettings(next, '決算審核日期').then(() => {
+        Object.assign(settings, next);
+        toast('已儲存審核日期，會印在決算報告書封面。');
+      }).catch((error) => toast(`失敗：${error?.message ?? error}`, 'error'));
+    });
     const closeSection = el('section', { class: 'card no-print' }, [
       el('h2', { text: '年度結帳' }),
+      el('div', { class: 'form-grid' }, [field('理監事會通過', apBoard.input), field('監事審核', apSup.input), field('會員大會通過', apAsm.input)]),
+      el('div', { class: 'form-actions' }, [apSave]),
       el('p', { class: 'hint', text: closed ? `${year} 年度已結帳鎖定。` : '決算經會員大會通過後，建議把該年度結帳，避免之後被修改。' }),
       closeButton
     ]);
@@ -257,7 +276,17 @@ startPage('reports', (snapshot) => {
         : el('p', { class: 'hint', text: '這個年度沒有扣繳紀錄。' })
     ]);
 
-    replace(content, reconcileSection(), budgetSection, cashSection, sheetSection, feeSection, projectSection, whSection, budgetForm, propSection, closeSection, handoverSection);
+    // 手續費
+    const fees = feeSummary(ledger, year);
+    const feeTotal = fees.reduce((t, r) => t + r.amount, 0);
+    const bankFeeSection = el('section', { class: 'card', id: 'fees' }, [
+      el('h2', { text: `${year} 年度手續費` }),
+      fees.length ? table(['類型', '筆數', '金額'], [...fees.map((r) => [r.type === '未分類' ? '未標類型（摘要含手續費）' : `${r.type}手續費`, String(r.count), formatNumber(r.amount)]), ['合計', String(fees.reduce((t, r) => t + r.count, 0)), formatNumber(feeTotal)]], ['筆數', '金額'])
+        : el('p', { class: 'hint', text: '這個年度沒有手續費支出。' }),
+      el('p', { class: 'hint', text: '收款被扣的手續費：匯入明細時若入帳比會費少 10～100 元，會提示拆成「收入全額＋手續費支出」。可在會費通知寫「請自行負擔匯費」或改推薦郵局無摺／ATM 同行轉帳減少。' })
+    ]);
+
+    replace(content, reconcileSection(), budgetSection, cashSection, sheetSection, feeSection, projectSection, whSection, bankFeeSection, budgetForm, propSection, closeSection, handoverSection);
     void start;
   };
   /**
@@ -314,10 +343,18 @@ startPage('reports', (snapshot) => {
       recent.length ? table(['對帳日', '帳戶', '實際', '帳面', '差額', '附註'], recent.map((r) => [toRoc(r.date), r.account, formatNumber(r.actual), formatNumber(r.book), formatNumber(r.actual - r.book), r.note]), ['實際', '帳面', '差額']) : null
     ]);
   };
-  yearSelect.addEventListener('input', render);
+  yearSelect.addEventListener('input', () => {
+    render();
+    $('#closing-link')?.setAttribute('href', url(`html/print.html?doc=closing&year=${yearSelect.value}`));
+  });
 
   $('#main').append(
     el('div', { class: 'section-head' }, [el('h1', { text: '財務報表' }), el('div', { class: 'no-print' }, [field('年度', yearSelect)])]),
+    el('div', { class: 'actions no-print' }, [
+      el('a', { class: 'btn btn-primary', href: url('html/meeting.html'), text: '會員大會報表（附件二、三）' }),
+      el('a', { class: 'btn', href: url('html/summary.html'), text: '財務摘要（給理事長、秘書長）' }),
+      el('a', { class: 'btn', id: 'closing-link', href: url(`html/print.html?doc=closing&year=${yearSelect.value}`), text: '決算報告書整包' })
+    ]),
     content
   );
   render();

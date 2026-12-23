@@ -1269,3 +1269,261 @@ a.btn {
     height: auto;
   }
 }
+
+/* ── 第二版：搜尋、快速列、排序、篩選 ── */
+.header-search {
+  flex: 1 1 220px;
+  max-width: 320px;
+}
+
+.header-search-input {
+  width: 100%;
+  min-height: 36px;
+  padding: var(--space-1) var(--space-3);
+}
+
+.quick-bar {
+  display: none;
+}
+
+@media screen and (max-width: 760px) {
+  body {
+    padding-bottom: calc(64px + env(safe-area-inset-bottom));
+  }
+
+  .quick-bar {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 50;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    padding-bottom: env(safe-area-inset-bottom);
+    background: var(--color-surface);
+    border-top: 1px solid var(--color-border);
+    box-shadow: 0 -2px 8px rgb(0 0 0 / 6%);
+  }
+
+  .quick-bar a {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 56px;
+    gap: 2px;
+    color: var(--color-text);
+    font-size: 0.75rem;
+    text-decoration: none;
+  }
+
+  .quick-bar a:active {
+    background: var(--color-muted-bg);
+  }
+
+  .quick-icon {
+    font-size: 1.25rem;
+    line-height: 1;
+  }
+
+  .header-search {
+    max-width: none;
+    order: 3;
+    flex-basis: 100%;
+  }
+}
+
+.th-sort {
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.th-sort:hover,
+.th-sort:focus-visible {
+  text-decoration: underline;
+}
+
+.sort-mobile {
+  display: none;
+}
+
+@media screen and (max-width: 760px) {
+  .sort-mobile {
+    display: flex;
+  }
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+}
+
+.chip {
+  min-height: 36px;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.chip.is-on {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: #fff;
+}
+
+.more-filters {
+  margin-top: var(--space-3);
+}
+
+.more-filters summary {
+  cursor: pointer;
+  color: var(--color-primary);
+}
+
+.template-bar {
+  align-items: center;
+  margin-bottom: var(--space-3);
+}
+
+.fee-guess {
+  margin-top: var(--space-1);
+  color: var(--color-warn);
+}
+
+.search-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.search-list li {
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.search-list li:last-child {
+  border-bottom: none;
+}
+
+.search-list a {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.search-amount {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.summary-text {
+  width: 100%;
+  font-family: var(--font);
+}
+
+/* ── 會員大會報表 ── */
+.doc-tag {
+  margin: 0;
+  text-align: right;
+  font-weight: 600;
+}
+
+.doc-made {
+  margin: 0 0 var(--space-2);
+  text-align: right;
+  font-size: 0.85rem;
+}
+
+.doc-center {
+  margin: 0 0 var(--space-3);
+  text-align: center;
+}
+
+.doc-signline {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-top: var(--space-5);
+}
+
+.doc-table tr.doc-group td {
+  background: #f7f7f7;
+  font-weight: 600;
+}
+
+.doc-table tr.doc-total td {
+  font-weight: 600;
+}
+
+.doc-compare td:nth-child(1) {
+  width: 3.5em;
+  text-align: center;
+}
+
+.doc-compare td:nth-child(3),
+.doc-compare td:nth-child(4) {
+  width: 7em;
+}
+
+.doc-bullets {
+  margin: 0;
+  padding-left: 1.2em;
+}
+
+.doc-cn-list {
+  margin: 0 0 var(--space-3);
+  padding-left: 1em;
+  list-style: none;
+  line-height: 1.9;
+}
+
+.doc-cn {
+  margin-right: var(--space-1);
+}
+
+.meeting-edit {
+  width: 100%;
+  min-width: 12em;
+  font-size: 0.9rem;
+}
+
+.checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin: var(--space-3) 0;
+}
+
+@media print {
+  .doc-keep {
+    break-inside: avoid;
+  }
+
+  .quick-bar {
+    display: none !important;
+  }
+
+  body {
+    padding-bottom: 0;
+  }
+}
+
+@media screen and (max-width: 760px) {
+  .header-inner {
+    flex-wrap: wrap;
+  }
+}

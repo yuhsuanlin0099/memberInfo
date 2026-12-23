@@ -32,6 +32,10 @@
   - 每張收據保存開立當時的學會資料（`org`），之後改設定不影響舊收據。
 - **管理者 email**：`firestore.rules` 和 `js/firebase-config.js` 的 `ADMIN_EMAIL` 必須一致。
 - **補助案**：116 年度國科會只核定「業務費—學術推廣活動」，學報出版支出不能列在補助案下。
+- **預收**：收支的 `deferrals`（`[{year, amount}]`）是這筆收入中屬於以後年度的金額；`subjectTotals` 會扣掉並在該年度加回，`balanceSheet` 列為負債。由會員「預繳」自動產生，不要手動算在別的科目。
+- **手續費**：支出的 `feeType`（付款／收款／國外）；手續費一律列「學會事務運作」，不要列在補助案。
+- **會員大會報表**：說明欄自動產生（`meeting.js`），手動修改存在 `settings.reportNotes[民國年]`（鍵：`note:科目`、`diff:科目`、`over:科目`、`why:科目`、`bnote:科目`、`prevBalance`）。報表、摘要、明細表**不可出現個人姓名**：收入只寫人數，扣繳所得寫「（N 位）」。
+- **登入**：記在裝置（`browserLocalPersistence`），閒置登出用 `localStorage` 的 `memberInfo.lastActive` 判斷，不能拿掉。localStorage 只能放排序、上次用的帳戶等偏好，**不能放會員或財務資料**。
 
 ## 3. 程式規範
 
@@ -39,9 +43,10 @@
   - `index.html`、`html/`：只放頁面骨架（每頁相同的 CSP、header、main、footer，只換標題和 script）。
   - `css/style.css`：全部樣式；顏色、間距用 CSS 變數；手機版放在 `@media screen and (max-width: 760px)`，列印放在 `@media print`。
   - `js/`：
-    - 計算（不碰畫面與資料庫，方便測試）：`logic.js`、`finance.js`、`receipts.js`、`remind.js`、`dates.js`、`pdf.js`
+    - 計算（不碰畫面與資料庫，方便測試）：`logic.js`、`finance.js`、`receipts.js`、`remind.js`、`meeting.js`、`dates.js`、`pdf.js`
     - 資料存取：`store.js`（Firestore）、`drive.js`（雲端硬碟）
-    - 畫面：`app.js`（共用外框）、`ui.js`、`forms.js`、`receipt-render.js`、`receipt-ui.js`、`pages/*.js`
+    - 畫面：`app.js`（共用外框、搜尋框、手機快速列）、`ui.js`、`forms.js`、`sort.js`（排序、快速篩選）、`receipt-render.js`、`receipt-ui.js`、`pages/*.js`
+    - 手機 App：`manifest.webmanifest`、`sw.js`。service worker 只能快取本網站的靜態檔，**不能快取 Firebase／Google 的回應或任何資料**；改了外框要把 `sw.js` 的 `CACHE` 版本號 +1。
 - **寫法**
   - ES modules，不用建置工具，不加外部套件或 CDN（Google 登入元件除外）。
   - 每個函式寫 JSDoc 型別；要能通過 `tsc --checkJs --strict`。
@@ -102,7 +107,7 @@ npm install firebase esbuild
 cat > entry.js <<'EOF'
 export { initializeApp } from 'firebase/app';
 export {
-  getAuth, setPersistence, browserSessionPersistence, GoogleAuthProvider,
+  getAuth, setPersistence, browserSessionPersistence, browserLocalPersistence, GoogleAuthProvider,
   signInWithPopup, signOut, onAuthStateChanged
 } from 'firebase/auth';
 export {

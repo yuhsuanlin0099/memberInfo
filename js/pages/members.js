@@ -1,6 +1,7 @@
 /**
  * 會員列表：搜尋、篩選、匯出。
  */
+import { sortable, chipBar } from '../sort.js';
 import { startPage, url } from '../app.js';
 import { currentRocYear, isCovered, lastPaidYear, paymentStatus, compareMembers, normalizeName } from '../logic.js';
 import { memberRows } from '../reports.js';
@@ -26,6 +27,17 @@ startPage('members', ({ members }) => {
   }
   const count = el('p', { class: 'result-count', 'aria-live': 'polite' });
   const tbody = el('tbody');
+  /** @type {import('../sort.js').SortColumn<import('../logic.js').Member>[]} */
+  const cols = [
+    { label: '會員證號碼', value: (m) => m.memberNo }, { label: '姓名', value: (m) => m.name }, { label: '類別', value: (m) => m.category },
+    ...years.map((y) => ({ label: `${y}年` })), { label: '最後繳費', value: (/** @type {import('../logic.js').Member} */ m) => lastPaidYear(m) ?? 0 },
+    { label: '狀態', value: (/** @type {import('../logic.js').Member} */ m) => paymentStatus(m, year) }
+  ];
+  const sorter = sortable('members', cols, () => render());
+  const unpaidYears = (/** @type {import('../logic.js').Member} */ m) => year - (lastPaidYear(m) ?? year);
+  const chips = chipBar([
+    { value: 'due', label: `${year} 年未繳` }, { value: 'two', label: '欠繳 2 年以上' }, { value: 'new', label: `${year} 年新入會` }, { value: 'student', label: '學生會員' }
+  ], '', () => render());
   const xlsxButton = el('button', { type: 'button', class: 'btn', text: '匯出 Excel' });
   const csvButton = el('button', { type: 'button', class: 'btn', text: '匯出 CSV' });
   const printButton = el('button', { type: 'button', class: 'btn', text: '列印／PDF' });
@@ -42,11 +54,17 @@ startPage('members', ({ members }) => {
         || normalizeName(m.name).toLowerCase().includes(keyword)
         || m.memberNo.toLowerCase().includes(keyword)
         || m.oldNos.toLowerCase().includes(keyword))
+      .filter((m) => {
+        const c = chips.value();
+        const st2 = paymentStatus(m, year);
+        return !c || (c === 'due' && st2 === '待續繳') || (c === 'two' && ['待續繳', '停繳'].includes(st2) && unpaidYears(m) >= 2)
+          || (c === 'new' && m.payments.some((p) => p.item === '入會費' && p.year === year)) || (c === 'student' && m.category === '學生會員');
+      })
       .sort(compareMembers);
   };
 
   const render = () => {
-    const list = filtered();
+    const list = sorter.apply(filtered());
     count.textContent = `共 ${list.length} 人`;
     replace(tbody, ...list.map((m) => el('tr', {}, [
       td('會員證號碼', el('a', { href: url(`html/member.html?id=${encodeURIComponent(m.key)}`), text: m.memberNo || '（無編號）' })),
@@ -63,9 +81,9 @@ startPage('members', ({ members }) => {
 
   const filename = () => `會員名單_${todayString()}`;
   xlsxButton.addEventListener('click', () => {
-    downloadXlsx(filename(), [{ name: '會員名單', rows: memberRows(filtered(), year, years) }]);
+    downloadXlsx(filename(), [{ name: '會員名單', rows: memberRows(sorter.apply(filtered()), year, years) }]);
   });
-  csvButton.addEventListener('click', () => downloadCsv(filename(), memberRows(filtered(), year, years)));
+  csvButton.addEventListener('click', () => downloadCsv(filename(), memberRows(sorter.apply(filtered()), year, years)));
   printButton.addEventListener('click', () => window.print());
   for (const control of [search, category, status]) {
     control.addEventListener('input', render);
@@ -81,12 +99,11 @@ startPage('members', ({ members }) => {
       el('label', { class: 'field' }, [el('span', { text: '類別' }), category]),
       el('label', { class: 'field' }, [el('span', { text: `${year} 年狀態` }), status])
     ]),
-    el('div', { class: 'list-head' }, [count, el('div', { class: 'actions no-print' }, [xlsxButton, csvButton, printButton])]),
+    chips.node,
+    el('div', { class: 'list-head' }, [count, sorter.mobile, el('div', { class: 'actions no-print' }, [xlsxButton, csvButton, printButton])]),
     el('div', { class: 'table-wrap' }, [
       el('table', { class: 'table table-cards' }, [
-        el('thead', {}, [el('tr', {}, [
-          '會員證號碼', '姓名', '類別', ...years.map((y) => `${y}年`), '最後繳費', '狀態'
-        ].map((h) => el('th', { scope: 'col', text: h })))]),
+        sorter.thead,
         tbody
       ])
     ])

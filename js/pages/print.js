@@ -51,13 +51,18 @@ startPage('print', (snapshot) => {
    */
   const kv = (rows) => el('table', { class: 'doc-table doc-kv' }, [el('tbody', {}, rows.map(([k, v]) => el('tr', {}, [el('th', { text: k }), el('td', { text: v })])))]);
 
+  const officerOf = (/** @type {string} */ role) => {
+    const o = settings.officers;
+    const name = role === '理事長' ? o.chair : role === '秘書長' ? o.secretary : role === '財務長' ? o.treasurer : role === '常務監事' ? o.supervisor : '';
+    return name ? `${role}（${name}）` : role;
+  };
   /**
    * 簽章欄。
    * @param {string[]} roles
    * @returns {HTMLElement}
    */
   const signs = (roles) => el('table', { class: 'doc-table doc-signs' }, [
-    el('thead', {}, [el('tr', {}, roles.map((r) => el('th', { text: r })))]),
+    el('thead', {}, [el('tr', {}, roles.map((r) => el('th', { text: officerOf(r) })))]),
     el('tbody', {}, [el('tr', {}, roles.map(() => el('td', { text: '' })))])
   ]);
 
@@ -393,6 +398,44 @@ startPage('print', (snapshot) => {
     docs.push(...projectDocs(Number(queryParam('year')) || rocYearOf(todayIso()), queryParam('project')));
   } else if (docType === 'withholding') {
     docs.push(withholdingDoc(Number(queryParam('year')) || rocYearOf(todayIso()) - 1));
+  } else if (docType === 'closing') {
+    const year = Number(queryParam('year')) || rocYearOf(todayIso()) - 1;
+    const [, end] = rocYearRange(year);
+    const [, prevEnd] = rocYearRange(year - 1);
+    const ap = settings.approvals[String(year)] ?? { board: '', supervisor: '', assembly: '' };
+    const asOf = year === rocYearOf(todayIso()) ? todayIso() : end;
+    const now = balanceSheet(settings.opening, ledger, grants, settings.subjects, settings.accounts, asOf);
+    const before = settings.opening.date <= prevEnd ? balanceSheet(settings.opening, ledger, grants, settings.subjects, settings.accounts, prevEnd) : null;
+    const bs = budgetStatement(settings.subjects, settings.budgets[String(year)] ?? {}, ledger, year);
+    const surplus = bs.incomeTotal.actual - bs.expenseTotal.actual;
+    docs.push(page(`${yearLabel(year)}度決算報告書`, [
+      kv([
+        ['決算期間', `${fmtDate(rocYearRange(year)[0])}～${fmtDate(asOf)}`],
+        ['內容', '一、收支決算表　二、現金出納表　三、資產負債表（含財產目錄）　四、基金收支表　五、監事審核報告'],
+        ['理監事會通過', ap.board ? fmtDate(ap.board) : '　　年　　月　　日'],
+        ['監事審核', ap.supervisor ? fmtDate(ap.supervisor) : '　　年　　月　　日'],
+        ['會員大會通過', ap.assembly ? fmtDate(ap.assembly) : '　　年　　月　　日']
+      ]),
+      el('p', { class: 'doc-note', text: '依人民團體法令，年度決算應經理事會審議、監事會審核後，提會員大會通過，並報主管機關備查。' }),
+      signs(['理事長', '秘書長', '財務長', '常務監事'])
+    ]));
+    docs.push(...statements(year));
+    docs.push(page(`${yearLabel(year)}度基金收支表`, [
+      grid(['項目', '金額'], [
+        ['上年度基金暨累計餘絀', before ? before.fund : '（系統期初之前，請依上年度決算填寫）'],
+        [surplus >= 0 ? '加：本年度賸餘' : '減：本年度短絀', Math.abs(surplus)],
+        ['本年度基金暨累計餘絀', now.fund]
+      ], [1]),
+      before && before.fund + surplus !== now.fund ? el('p', { class: 'doc-note', text: `上年度 ${formatNumber(before.fund)} ＋ 本年度 ${formatNumber(surplus)} 與年底 ${formatNumber(now.fund)} 差 ${formatNumber(now.fund - before.fund - surplus)} 元，可能有期初調整或補助款結餘，請確認。` }) : null,
+      signs(['理事長', '秘書長', '財務長', '常務監事'])
+    ]));
+    docs.push(page(`${yearLabel(year)}度決算監事審核報告`, [
+      el('p', { class: 'doc-text', text: `本會 ${yearLabel(year)}度收支決算表、現金出納表、資產負債表、基金收支表及財產目錄，業經本人審核完竣，認為尚無不符，爰依法提出報告。` }),
+      el('p', { class: 'doc-text', text: '審核意見：' }),
+      el('p', { class: 'doc-paste', text: '' }),
+      kv([['審核日期', ap.supervisor ? fmtDate(ap.supervisor) : '　　年　　月　　日']]),
+      signs(['常務監事', '監事', '監事'])
+    ]));
   } else if (docType === 'statements') {
     docs.push(...statements(Number(queryParam('year')) || rocYearOf(todayIso())));
   } else if (docType === 'journal') {

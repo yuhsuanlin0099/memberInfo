@@ -1,6 +1,7 @@
 /**
  * 收支明細（流水帳）：篩選、各帳戶餘額、匯出、列印。
  */
+import { sortable, chipBar } from '../sort.js';
 import { startPage, url } from '../app.js';
 import { currentRocYear } from '../logic.js';
 import { KIND_LABELS, findSubject, accountBalances, accountLedger, compareEntries, cashDate } from '../finance.js';
@@ -8,7 +9,7 @@ import { rocYearOf, toRoc, todayIso } from '../dates.js';
 import { ledgerRows } from '../reports.js';
 import { downloadXlsx, downloadCsv } from '../export.js';
 import { el, $, td, statusBadge, formatNumber, replace, queryParam } from '../ui.js';
-import { field, select, input } from '../forms.js';
+import { field, select, input, dateInput, moneyInput } from '../forms.js';
 
 startPage('ledger', ({ ledger, grants, settings }) => {
   const year = currentRocYear();
@@ -29,7 +30,24 @@ startPage('ledger', ({ ledger, grants, settings }) => {
   const balances = accountBalances(settings.opening, ledger, settings.accounts, todayIso());
   const summary = el('p', { class: 'result-count', 'aria-live': 'polite' });
   const tbody = el('tbody');
-  const thead = el('thead');
+  const fromDate = dateInput('');
+  const toDate = dateInput('');
+  const minAmount = moneyInput(null);
+  const maxAmount = moneyInput(null);
+  const thisMonth = todayIso().slice(0, 7);
+  const chips = chipBar([
+    { value: 'month', label: '本月' }, { value: 'income', label: '只看收入' }, { value: 'expense', label: '只看支出' },
+    { value: 'fee', label: '會費' }, { value: 'grant', label: '補助款' }, { value: 'nophoto', label: '缺照片' }, { value: 'big', label: '1 萬元以上' }
+  ], '', () => render());
+  /** @type {import('../sort.js').SortColumn<import('../finance.js').Entry>[]} */
+  const baseCols = [
+    { label: '編號', value: (e) => e.no }, { label: '日期', value: (e) => e.date }, { label: '摘要', value: (e) => e.summary },
+    { label: '科目', value: (e) => findSubject(subjects, e.subject)?.name ?? '' },
+    { label: '收入', value: (e) => (e.kind === 'income' ? e.amount : -1) }, { label: '支出', value: (e) => (e.kind === 'expense' ? e.amount : -1) },
+    { label: '帳戶', value: (e) => e.account }
+  ];
+  const sorter = sortable('ledger', baseCols, () => render());
+  const thead = sorter.thead;
 
   /** @returns {import('../finance.js').Entry[]} */
   const filtered = () => {
@@ -62,8 +80,24 @@ startPage('ledger', ({ ledger, grants, settings }) => {
       if (flagSelect.value === 'pending' && e.subject !== 'B1') {
         return false;
       }
+      const chip = chips.value();
+      if ((chip === 'month' && !e.date.startsWith(thisMonth)) || (chip === 'income' && e.kind !== 'income') || (chip === 'expense' && e.kind !== 'expense')
+        || (chip === 'fee' && e.subject !== 'I1') || (chip === 'grant' && !e.fund) || (chip === 'nophoto' && !(e.kind === 'expense' && e.attachments.length === 0))
+        || (chip === 'big' && e.amount < 10000)) {
+        return false;
+      }
+      const from = fromDate.read();
+      const to = toDate.read();
+      if ((from && e.date < from) || (to && e.date > to)) {
+        return false;
+      }
+      const lo = minAmount.read();
+      const hi = maxAmount.read();
+      if ((typeof lo === 'number' && e.amount < lo) || (typeof hi === 'number' && e.amount > hi)) {
+        return false;
+      }
       if (kw) {
-        const hay = [e.no, e.summary, e.counterparty, e.handler, e.voucherNo, e.project, e.note].join(' ').toLowerCase();
+        const hay = [e.no, e.summary, e.counterparty, e.handler, e.voucherNo, e.project, e.note, String(e.amount), formatNumber(e.amount)].join(' ').toLowerCase();
         if (!hay.includes(kw)) {
           return false;
         }
@@ -71,9 +105,10 @@ startPage('ledger', ({ ledger, grants, settings }) => {
       return true;
     }).sort(compareEntries);
   };
+  const sortedList = () => sorter.apply(filtered());
 
   const render = () => {
-    const list = filtered();
+    const list = sortedList();
     const acct = accountSelect.value;
     /** @type {Map<string, number>} */
     const running = new Map();
@@ -86,7 +121,7 @@ startPage('ledger', ({ ledger, grants, settings }) => {
     const expense = list.filter((e) => e.kind === 'expense' && e.status === 'normal').reduce((s, e) => s + e.amount, 0);
     summary.textContent = `共 ${list.length} 筆｜收入 ${formatNumber(income)} 元｜支出 ${formatNumber(expense)} 元`;
     const headers = ['編號', '日期', '摘要', '科目', '收入', '支出', '帳戶', ...(acct ? ['餘額'] : []), '憑證', '狀態'];
-    replace(thead, el('tr', {}, headers.map((h) => el('th', { scope: 'col', text: h }))));
+    sorter.refresh([...baseCols, ...headers.slice(baseCols.length).map((label) => ({ label }))]);
     replace(tbody, ...list.map((e) => {
       const g = grants.find((x) => x.id === e.fund);
       const link = url(`html/entry.html?id=${encodeURIComponent(e.id)}`);
@@ -111,13 +146,13 @@ startPage('ledger', ({ ledger, grants, settings }) => {
   const xlsx = el('button', { type: 'button', class: 'btn', text: '匯出 Excel' });
   const csv = el('button', { type: 'button', class: 'btn', text: '匯出 CSV' });
   const print = el('a', { class: 'btn', href: url(`html/print.html?doc=journal&from=${yearSelect.value === 'all' ? year : yearSelect.value}&to=${yearSelect.value === 'all' ? year : yearSelect.value}`), text: '列印流水帳' });
-  xlsx.addEventListener('click', () => downloadXlsx(exportName(), [{ name: '收支明細', rows: ledgerRows(filtered(), subjects, grants) }]));
-  csv.addEventListener('click', () => downloadCsv(exportName(), ledgerRows(filtered(), subjects, grants)));
+  xlsx.addEventListener('click', () => downloadXlsx(exportName(), [{ name: '收支明細', rows: ledgerRows(sortedList(), subjects, grants) }]));
+  csv.addEventListener('click', () => downloadCsv(exportName(), ledgerRows(sortedList(), subjects, grants)));
   yearSelect.addEventListener('input', () => {
     const y = yearSelect.value === 'all' ? year : yearSelect.value;
     print.setAttribute('href', url(`html/print.html?doc=journal&from=${y}&to=${y}`));
   });
-  for (const c of [yearSelect, accountSelect, kindSelect, subjectSelect, fundSelect, statusSelect, flagSelect, keyword]) {
+  for (const c of [yearSelect, accountSelect, kindSelect, subjectSelect, fundSelect, statusSelect, flagSelect, keyword, fromDate.input, toDate.input, minAmount.input, maxAmount.input]) {
     c.addEventListener('input', render);
   }
 
@@ -152,11 +187,15 @@ startPage('ledger', ({ ledger, grants, settings }) => {
     el('section', { class: 'card no-print' }, [
       el('div', { class: 'form-grid' }, [
         field('年度', yearSelect), field('帳戶', accountSelect), field('類別', kindSelect), field('科目', subjectSelect),
-        field('經費來源', fundSelect), field('狀態', statusSelect), field('篩選', flagSelect), field('搜尋', keyword)
+        field('經費來源', fundSelect), field('狀態', statusSelect), field('篩選', flagSelect), field('搜尋', keyword, '也可以搜尋金額，例如 1500')
       ]),
+      el('details', { class: 'more-filters' }, [el('summary', { text: '日期、金額範圍' }), el('div', { class: 'form-grid' }, [
+        field('日期從', fromDate.input), field('到', toDate.input), field('金額至少', minAmount.input), field('最多', maxAmount.input)
+      ])]),
+      chips.node,
       el('p', { class: 'hint', text: '選擇單一帳戶時，會顯示每筆之後的餘額。' })
     ]),
-    el('div', { class: 'list-head' }, [summary, el('div', { class: 'actions no-print' }, [xlsx, csv, print])]),
+    el('div', { class: 'list-head' }, [summary, sorter.mobile, el('div', { class: 'actions no-print' }, [xlsx, csv, print])]),
     el('div', { class: 'table-wrap' }, [el('table', { class: 'table table-cards' }, [thead, tbody])])
   );
   render();

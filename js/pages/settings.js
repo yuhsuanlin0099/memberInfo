@@ -232,6 +232,18 @@ startPage('settings', (snapshot) => {
     }));
   }).catch((error) => replace(sealBox, el('p', { class: 'hint', text: `讀取失敗：${error?.message ?? error}` })));
 
+  // ── 簽名欄職稱與姓名 ──
+  const officerInputs = /** @type {const} */ ([['chair', '理事長'], ['secretary', '秘書長'], ['treasurer', '財務長'], ['supervisor', '常務監事']])
+    .map(([key, label]) => ({ key, label, node: input({ value: settings.officers[key], maxlength: 20 }) }));
+  const saveOfficers = el('button', { type: 'button', class: 'btn btn-primary', text: '儲存簽名欄' });
+  saveOfficers.addEventListener('click', () => {
+    const officers = { ...settings.officers };
+    for (const o of officerInputs) {
+      officers[o.key] = o.node.value.trim();
+    }
+    persist({ officers }, '簽名欄').catch(fail);
+  });
+
   // ── 行事曆自訂事項 ──
   const calBody = el('tbody');
   /** @type {{date: ReturnType<typeof dateInput>, title: HTMLInputElement, tr: HTMLElement}[]} */
@@ -387,7 +399,11 @@ startPage('settings', (snapshot) => {
         el('dt', { text: '名稱' }), el('dd', { text: ORG_NAME }), el('dt', { text: '統一編號' }), el('dd', { text: ORG_TAX_ID }),
         el('dt', { text: '管理者' }), el('dd', { text: ADMIN_EMAIL }), el('dt', { text: '程式版本' }), el('dd', { text: APP_VERSION })
       ]),
-      el('p', { class: 'hint', text: '名稱、統編、管理者在 js/firebase-config.js 修改。' })
+      el('p', { class: 'hint', text: '名稱、統編、管理者在 js/firebase-config.js 修改。' }),
+      el('h3', { text: '報表簽名欄' }),
+      el('div', { class: 'form-grid' }, officerInputs.map((o) => field(o.label, o.node))),
+      el('p', { class: 'hint', text: '印在會員大會報表、決算報告書下方。換屆時記得更新。' }),
+      el('div', { class: 'form-actions' }, [saveOfficers])
     ]),
     el('section', { class: 'card' }, [
       el('h2', { text: '會費金額' }),

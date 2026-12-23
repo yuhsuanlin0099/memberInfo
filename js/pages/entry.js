@@ -4,7 +4,7 @@
 import { startPage, url } from '../app.js';
 import { ORG_TAX_ID } from '../firebase-config.js';
 import {
-  KIND_LABELS, PAY_METHODS, VOUCHER_TYPES, REFUND_ITEM, WITHHOLDING_TYPES, findSubject, nextVoucherNo, checkEntry, lockReason
+  KIND_LABELS, PAY_METHODS, VOUCHER_TYPES, REFUND_ITEM, WITHHOLDING_TYPES, FEE_TYPES, FEE_SUBJECT, findSubject, nextVoucherNo, checkEntry, lockReason
 } from '../finance.js';
 import { saveEntry, saveInbox, newId, loadAudit, logAction, ConflictError } from '../store.js';
 import { receiptsForEntry, receiptedAmounts } from '../receipts.js';
@@ -17,6 +17,31 @@ import { field, input, textarea, select, suggestInput, dateInput, moneyInput, ch
 /** @typedef {import('../finance.js').EntryKind} EntryKind */
 
 const DRAFT_KEY = 'memberInfo.drafts.v1';
+const LAST_KEY = 'memberInfo.lastEntry.v1';
+
+/**
+ * 常用範本：一鍵帶入類別、科目、摘要等。
+ * @type {Readonly<Record<string, {label: string, kind: EntryKind, fields: Partial<Entry>, withhold?: boolean}>>}
+ */
+export const TEMPLATES = Object.freeze({
+  fee: { label: '會費收入', kind: 'income', fields: { subject: 'I1', summary: '常年會費' } },
+  exhibit: { label: '參展費收入', kind: 'income', fields: { subject: 'I3', summary: '參展費' } },
+  journal: { label: '學報審查／刊登費收入', kind: 'income', fields: { subject: 'I4', summary: '學報審查及刊登費' } },
+  speaker: { label: '講師費支出（扣繳）', kind: 'expense', fields: { voucherType: '領據', summary: '講師費' }, withhold: true },
+  bankfee: { label: '匯款手續費', kind: 'expense', fields: { subject: FEE_SUBJECT, summary: '匯款手續費', feeType: '付款' } }
+});
+
+/**
+ * 上次新增時選的帳戶、經手人等（只存在這台裝置）。
+ * @returns {Record<string, Partial<Entry>>}
+ */
+function readLast() {
+  try {
+    return JSON.parse(localStorage.getItem(LAST_KEY) ?? '{}');
+  } catch {
+    return {};
+  }
+}
 /** 本頁面已解鎖的鎖定原因（只在這次開啟有效）。 */
 let unlocked = false;
 
@@ -49,7 +74,7 @@ function blankEntry(kind) {
     id: newId('L'), no: '', date: todayIso(), kind, amount: 0, account: '', toAccount: '', subject: '', fund: '', grantItem: '',
     project: '', handler: '', payMethod: kind === 'expense' ? '轉帳／匯款' : '', counterparty: '', taxId: '', voucherType: '',
     voucherNo: '', voucherAmount: null, diffReason: '', advance: null, memberKey: '', assetKey: '', summary: '', note: '',
-    attachments: [], status: 'normal', voidReason: '', importKey: '', currency: '', foreignAmount: null, rate: '', withholding: null, inboxId: '', createdAt: '', createdBy: '', updatedAt: '', updatedBy: '', rev: 0
+    attachments: [], status: 'normal', voidReason: '', importKey: '', currency: '', foreignAmount: null, rate: '', withholding: null, inboxId: '', deferrals: [], feeType: '', createdAt: '', createdBy: '', updatedAt: '', updatedBy: '', rev: 0
   };
 }
 
@@ -78,6 +103,22 @@ startPage('ledger', ({ members, ledger, grants, receipts, inbox, settings }) => 
         grantItem: copyFrom.grantItem, project: copyFrom.project, handler: copyFrom.handler, payMethod: copyFrom.payMethod,
         counterparty: copyFrom.counterparty, taxId: copyFrom.taxId, voucherType: copyFrom.voucherType, summary: copyFrom.summary
       });
+    }
+    const tpl = TEMPLATES[queryParam('tpl')];
+    if (!copyFrom && tpl) {
+      entry = blankEntry(tpl.kind);
+      Object.assign(entry, tpl.fields);
+      if (tpl.withhold) {
+        entry.withholding = { type: '', gross: 0, tax: 0, nhi: 0 };
+      }
+    }
+    if (!copyFrom) {
+      const last = readLast()[entry.kind] ?? {};
+      for (const k of /** @type {const} */ (['account', 'handler', 'payMethod', 'project'])) {
+        if (last[k] && !entry[k]) {
+          entry[k] = /** @type {string} */ (last[k]);
+        }
+      }
     }
     for (const k of /** @type {const} */ (['subject', 'account', 'memberKey', 'summary', 'counterparty', 'fund', 'project'])) {
       if (queryParam(k)) {
@@ -136,6 +177,7 @@ startPage('ledger', ({ members, ledger, grants, receipts, inbox, settings }) => 
   const foreignAmount = input({ value: entry.foreignAmount === null ? '' : String(entry.foreignAmount), inputmode: 'decimal', maxlength: 14 });
   const rate = input({ value: entry.rate, inputmode: 'decimal', maxlength: 12, placeholder: '例：0.0235' });
   const fForeign = el('div', { class: 'form-grid' }, [field('外幣金額', foreignAmount), field('匯率（1 外幣＝？元）', rate, '依刷卡帳單或結匯單；國外單據請附中文說明')]);
+  const feeType = select(FEE_TYPES.map((f) => ({ value: f.value, label: f.label })), entry.feeType);
   const withholdOn = checkbox(entry.withholding !== null);
   const wType = select(['', ...WITHHOLDING_TYPES], entry.withholding?.type ?? '');
   const wGross = moneyInput(entry.withholding?.gross ?? null);
@@ -182,7 +224,7 @@ startPage('ledger', ({ members, ledger, grants, receipts, inbox, settings }) => 
     el('h2', { text: '支出細節' }),
     el('div', { class: 'form-grid' }, [field('經手人（誰花的）', handlerIn.input), field('付款方式', payMethod), field('廠商／受款人', counterpartyIn.input), field('對方統一編號', taxId, `本會統編 ${ORG_TAX_ID}`)]),
     fAdvance,
-    el('div', { class: 'form-grid' }, [field('幣別', currency)]),
+    el('div', { class: 'form-grid' }, [field('幣別', currency), field('手續費類型', feeType, '手續費建議用學會經費支付')]),
     fForeign,
     checkField('付給個人的講師費、出席費、稿費等，需要扣繳', withholdOn),
     fWithhold
@@ -378,6 +420,7 @@ startPage('ledger', ({ members, ledger, grants, receipts, inbox, settings }) => 
       currency: k === 'expense' ? currency.value : '',
       foreignAmount: k === 'expense' && currency.value && foreignAmount.value.trim() ? Number(foreignAmount.value.replace(/,/gu, '')) : null,
       rate: k === 'expense' && currency.value ? rate.value.trim() : '',
+      feeType: k === 'expense' ? /** @type {''|'付款'|'收款'|'國外'} */ (feeType.value) : '',
       withholding: k === 'expense' && withholdOn.checked
         ? { type: wType.value, gross: wGross.read() ?? 0, tax: wTax.read() ?? 0, nhi: wNhi.read() ?? 0 }
         : null
@@ -437,6 +480,11 @@ startPage('ledger', ({ members, ledger, grants, receipts, inbox, settings }) => 
     try {
       const saved = await saveEntry(current, { isNew, reason: unlocked ? `解鎖後修改：${lock}` : '' });
       writeDrafts(readDrafts().filter((d) => d.id !== saved.id));
+      if (isNew) {
+        const last = readLast();
+        last[saved.kind] = { account: saved.account, handler: saved.handler, payMethod: saved.payMethod, project: saved.project };
+        localStorage.setItem(LAST_KEY, JSON.stringify(last));
+      }
       const source = isNew && saved.inboxId ? inbox.find((x) => x.id === saved.inboxId) : undefined;
       if (source) {
         await saveInbox({ ...source, status: 'done', entryId: saved.id }, { action: '整理完成' }).catch(() => toast('收支已儲存，但待整理收據沒有標記完成。', 'error'));
@@ -549,6 +597,9 @@ startPage('ledger', ({ members, ledger, grants, receipts, inbox, settings }) => 
     el('div', { class: 'section-head' }, [title, isNew ? null : statusBadge(entry.status === 'void' ? '作廢' : '正常')]),
     isNew ? null : el('p', { class: 'hint', text: `建立：${formatTimestamp(entry.createdAt)} ${entry.createdBy}｜最後修改：${formatTimestamp(entry.updatedAt)} ${entry.updatedBy}` }),
     entry.status === 'void' ? el('div', { class: 'notice notice-danger', text: `已作廢：${entry.voidReason}（不計入任何報表）` }) : null,
+    entry.deferrals.length ? el('div', { class: 'notice', text: `這筆收入中有預收：${entry.deferrals.map((d) => `${d.year} 年 ${formatNumber(d.amount)} 元`).join('、')}，到該年度才計入收入（登記會員預繳時自動設定）。` }) : null,
+    isNew ? el('div', { class: 'actions no-print template-bar' }, [el('span', { class: 'hint', text: '常用範本：' }),
+      ...Object.entries(TEMPLATES).map(([key, t]) => el('a', { class: 'btn btn-small', href: url(`html/entry.html?tpl=${key}`), text: t.label }))]) : null,
     actions
   );
 

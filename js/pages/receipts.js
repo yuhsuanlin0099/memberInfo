@@ -1,6 +1,7 @@
 /**
  * 收據登記簿：電子收據清單、號碼連續檢查、還沒開收據的收入、紙本收據號、匯出。
  */
+import { sortable } from '../sort.js';
 import { startPage, url } from '../app.js';
 import { unreceiptedIncome, receiptYear } from '../receipts.js';
 import { downloadXlsx } from '../export.js';
@@ -19,14 +20,21 @@ startPage('receipts', ({ ledger, receipts, settings }) => {
   const summary = el('p', { class: 'hint' });
   const gapBox = el('div');
 
+  /** @type {import('../sort.js').SortColumn<import('../receipts.js').Receipt>[]} */
+  const cols = [
+    { label: '號碼', value: (r) => r.no }, { label: '開立日', value: (r) => r.date }, { label: '抬頭', value: (r) => r.title },
+    { label: '金額', value: (r) => r.total }, { label: '對應收支' }, { label: '狀態', value: (r) => r.status }, { label: '寄出', value: (r) => r.sentAt }
+  ];
+  const sorter = sortable('receipts', cols, () => render());
   const render = () => {
     const y = Number(yearSelect.value);
     const q = search.value.trim();
-    const list = receipts
+    let list = receipts
       .filter((r) => receiptYear(r.no) === y)
       .filter((r) => !statusSelect.value || (statusSelect.value === 'unsent' ? r.status === 'issued' && !r.sentAt : r.status === statusSelect.value))
-      .filter((r) => !q || `${r.no} ${r.title} ${r.payer} ${r.email}`.includes(q))
+      .filter((r) => !q || `${r.no} ${r.title} ${r.payer} ${r.email} ${r.total}`.includes(q.replace(/,/gu, '')))
       .sort((a, b) => b.no.localeCompare(a.no));
+    list = sorter.apply(list);
     replace(body, ...list.map((r) => {
       const nos = r.entryIds.map((id) => ledger.find((e) => e.id === id)?.no ?? '?').join('、');
       return el('tr', {}, [
@@ -121,10 +129,10 @@ startPage('receipts', ({ ledger, receipts, settings }) => {
     ]),
     el('section', { class: 'card' }, [
       el('h2', { text: '收據登記簿' }),
-      el('div', { class: 'filters' }, [yearSelect, statusSelect, search, exportButton]),
+      el('div', { class: 'filters' }, [yearSelect, statusSelect, search, sorter.mobile, exportButton]),
       summary, gapBox,
       el('div', { class: 'table-wrap' }, [el('table', { class: 'table table-cards' }, [
-        el('thead', {}, [el('tr', {}, ['號碼', '開立日', '抬頭', '金額', '對應收支', '狀態', '寄出'].map((h) => el('th', { text: h })))]), body
+        sorter.thead, body
       ])])
     ])
   );

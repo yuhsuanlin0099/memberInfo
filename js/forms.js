@@ -112,7 +112,14 @@ export function dateInput(iso) {
  * @returns {{input: HTMLInputElement, read: () => number|null|undefined}} read：空白為 null，格式錯誤為 undefined
  */
 export function moneyInput(value) {
-  const node = input({ value: value === null ? '' : String(value), inputmode: 'numeric', maxlength: 10 });
+  const node = input({ value: value === null ? '' : value.toLocaleString('en-US'), inputmode: 'numeric', maxlength: 13 });
+  // 離開欄位時加千分位，方便核對位數
+  node.addEventListener('blur', () => {
+    const t = node.value.replace(/[,\s元]/gu, '');
+    if (/^\d+$/u.test(t)) {
+      node.value = Number(t).toLocaleString('en-US');
+    }
+  });
   return {
     input: node,
     read: () => {

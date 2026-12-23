@@ -3,8 +3,9 @@
  */
 import { startPage, url } from '../app.js';
 import {
-  parsePassbook, parseGiro, suggestForRow, normalizeRef, nextVoucherNo, KIND_LABELS
+  parsePassbook, parseGiro, suggestForRow, normalizeRef, nextVoucherNo, KIND_LABELS, guessFeeShortfall, FEE_SUBJECT, parseLineMessage
 } from '../finance.js';
+import { feeFor, CATEGORIES } from '../logic.js';
 import { saveEntry, saveSettings, newId } from '../store.js';
 import { toRoc, rocYearOf } from '../dates.js';
 import { el, $, toast, replace, formatNumber } from '../ui.js';
@@ -26,6 +27,26 @@ startPage('import', ({ members, ledger, settings }) => {
     .filter((s) => (kind === 'income' ? s.kind === 'income' || s.kind === 'balance' : kind === 'expense' ? s.kind === 'expense' || s.kind === 'balance' : false))
     .map((s) => ({ value: s.code, label: s.name }))];
   const existingKeys = new Set(ledger.map((e) => e.importKey).filter(Boolean));
+  /**
+   * 可能的應收金額：會費（各類別、入會費＋常年會費組合）＋設定的常見金額。
+   * @param {string} iso
+   * @returns {number[]}
+   */
+  const expectedAmounts = (iso) => {
+    const y = rocYearOf(iso);
+    /** @type {number[]} */
+    const out = [];
+    for (const c of /** @type {readonly import('../logic.js').Category[]} */ (CATEGORIES)) {
+      const join = feeFor(settings.fees, y, c, '入會費') ?? 0;
+      const annual = feeFor(settings.fees, y, c, '常年會費') ?? 0;
+      for (const n of [1, 2, 3]) {
+        if (annual) {
+          out.push(annual * n, annual * n + join);
+        }
+      }
+    }
+    return out.filter((x) => x > 0);
+  };
 
   parseButton.addEventListener('click', () => {
     const acct = account.value;
@@ -34,7 +55,7 @@ startPage('import', ({ members, ledger, settings }) => {
       replace(preview, el('p', { class: 'warning', text: '沒有解析到交易。請確認是從網路郵局的交易明細表格複製，並選對帳戶。' }));
       return;
     }
-    /** @type {{row: ImportRow, include: HTMLInputElement, kind: HTMLSelectElement, subject: HTMLSelectElement, toAccount: HTMLSelectElement, member: HTMLInputElement, party: HTMLInputElement, summary: HTMLInputElement, remember: HTMLInputElement}[]} */
+    /** @type {{row: ImportRow, include: HTMLInputElement, kind: HTMLSelectElement, subject: HTMLSelectElement, toAccount: HTMLSelectElement, member: HTMLInputElement, party: HTMLInputElement, summary: HTMLInputElement, remember: HTMLInputElement, split: HTMLInputElement|null, fee: number}[]} */
     const items = [];
     const tbody = el('tbody');
     for (const row of rows) {
@@ -49,6 +70,8 @@ startPage('import', ({ members, ledger, settings }) => {
       const party = input({ value: s.counterparty, placeholder: '對象', maxlength: 60 });
       const summary = input({ value: s.summary, maxlength: 100 });
       const remember = checkbox(false);
+      const guess = row.direction === 'in' && s.subject !== 'I2' ? guessFeeShortfall(row.amount, expectedAmounts(row.date)) : null;
+      const split = guess ? checkbox(false) : null;
       const refreshKind = () => {
         replace(subject, ...subjectOptions(kind.value).map((o) => el('option', { value: o.value, text: o.label })));
         subject.hidden = kind.value === 'transfer';
@@ -57,7 +80,7 @@ startPage('import', ({ members, ledger, settings }) => {
       kind.addEventListener('input', refreshKind);
       refreshKind();
       subject.value = s.subject;
-      items.push({ row, include, kind, subject, toAccount, member, party, summary, remember });
+      items.push({ row, include, kind, subject, toAccount, member, party, summary, remember, split, fee: guess?.fee ?? 0 });
       tbody.append(el('tr', { class: dup ? 'is-void' : null }, [
         el('td', { 'data-label': '匯入' }, [include, dup ? el('small', { class: 'hint', text: ' 已匯入過' }) : beforeOpening ? el('small', { class: 'hint', text: ' 期初之前（已含在期初餘額）' }) : null]),
         el('td', { 'data-label': '日期', text: `${toRoc(row.date)} ${row.time}` }),
@@ -65,7 +88,8 @@ startPage('import', ({ members, ledger, settings }) => {
         el('td', { 'data-label': '明細' }, [
           el('div', { text: row.summary }),
           row.memo ? el('div', { class: 'hint', text: `附言：${row.memo}` }) : null,
-          row.ref ? el('div', { class: 'hint', text: `對方：${row.ref}` }) : null
+          row.ref ? el('div', { class: 'hint', text: `對方：${row.ref}` }) : null,
+          split && guess ? el('label', { class: 'field-check small fee-guess' }, [split, el('span', { text: `少了 ${guess.fee} 元，可能被扣手續費：拆成收入 ${formatNumber(guess.expected)} ＋ 手續費支出 ${guess.fee}` })]) : null
         ]),
         el('td', { 'data-label': '類別' }, [kind]),
         el('td', { 'data-label': '科目' }, [subject, toAccount]),
@@ -95,18 +119,32 @@ startPage('import', ({ members, ledger, settings }) => {
           const kind = /** @type {'income'|'expense'|'transfer'} */ (i.kind.value);
           const memberKey = members.some((m) => m.key === i.member.value.split(' ')[0]) ? i.member.value.split(' ')[0] : '';
           const outgoing = kind !== 'income';
+          const splitFee = kind === 'income' && i.split?.checked ? i.fee : 0;
           /** @type {Entry} */
           const entry = {
-            id: newId('L'), no: nextVoucherNo(working, kind, rocYearOf(i.row.date)), date: i.row.date, kind, amount: i.row.amount,
+            id: newId('L'), no: nextVoucherNo(working, kind, rocYearOf(i.row.date)), date: i.row.date, kind, amount: i.row.amount + splitFee,
             account: i.row.account, toAccount: kind === 'transfer' ? i.toAccount.value : '', subject: kind === 'transfer' ? '' : i.subject.value,
             fund: '', grantItem: '', project: '', handler: '', payMethod: outgoing ? '轉帳／匯款' : '', counterparty: i.party.value.trim() || (memberKey ? members.find((m) => m.key === memberKey)?.name ?? '' : ''),
             taxId: '', voucherType: i.row.account.includes('劃撥') ? '劃撥存款單' : '轉帳／存簿紀錄', voucherNo: '', voucherAmount: null, diffReason: '',
             advance: null, memberKey: kind === 'income' ? memberKey : '', assetKey: '', summary: i.summary.value.trim(),
             note: [`匯入自${i.row.account}明細`, i.row.memo ? `附言：${i.row.memo}` : '', i.row.ref ? `對方：${i.row.ref}` : ''].filter(Boolean).join('；'),
-            attachments: [], status: 'normal', voidReason: '', importKey: i.row.importKey, currency: '', foreignAmount: null, rate: '', withholding: null, inboxId: '', createdAt: '', createdBy: '', updatedAt: '', updatedBy: '', rev: 0
+            attachments: [], status: 'normal', voidReason: '', importKey: i.row.importKey, currency: '', foreignAmount: null, rate: '', withholding: null, inboxId: '', deferrals: [], feeType: '', createdAt: '', createdBy: '', updatedAt: '', updatedBy: '', rev: 0
           };
+          if (splitFee) {
+            entry.note += `；實收 ${formatNumber(i.row.amount)} 元，手續費 ${splitFee} 元另列支出`;
+          }
           await saveEntry(entry, { isNew: true, action: '匯入' });
           working.push(entry);
+          if (splitFee) {
+            /** @type {Entry} */
+            const feeEntry = {
+              ...entry, id: newId('L'), no: nextVoucherNo(working, 'expense', rocYearOf(i.row.date)), kind: 'expense', amount: splitFee,
+              subject: FEE_SUBJECT, memberKey: '', payMethod: '轉帳／匯款', summary: `收款被扣手續費（${entry.counterparty || entry.summary}）`.slice(0, 100),
+              note: `匯入時拆分；同筆入帳 ${formatNumber(i.row.amount)} 元`, importKey: `${i.row.importKey}#fee`, feeType: '收款', deferrals: []
+            };
+            await saveEntry(feeEntry, { isNew: true, action: '匯入' });
+            working.push(feeEntry);
+          }
           if (i.remember.checked && i.row.ref) {
             payerMap[normalizeRef(i.row.ref)] = memberKey || i.party.value.trim();
           }
@@ -148,7 +186,55 @@ startPage('import', ({ members, ledger, settings }) => {
       el('div', { class: 'form-actions' }, [parseButton]),
       el('p', { class: 'hint', text: `劃撥存款的手續費會變成一筆「${KIND_LABELS.expense}」。存簿的收支方向依結存金額判斷。帳密由你自己登入，本網站不會保存。` })
     ]),
+    lineSection(),
     memberList,
     preview
   );
+
+  /**
+   * 貼上 LINE 繳費訊息 → 解析日期、金額、姓名、帳號末五碼 → 帶入新增收入。
+   * 訊息只在這台電腦解析，不會上傳。
+   * @returns {HTMLElement}
+   */
+  function lineSection() {
+    const box = textarea('', 4);
+    box.setAttribute('placeholder', '例如：老師您好，我是王小明，已匯款 1,000 元會費，帳號末五碼 12345，12/20 轉帳');
+    const out = el('div');
+    const go = el('button', { type: 'button', class: 'btn', text: '整理' });
+    go.addEventListener('click', () => {
+      const r = parseLineMessage(box.value, members);
+      if (!r.amount) {
+        replace(out, el('p', { class: 'warning', text: '沒有找到金額，請直接到新增收入手動填寫。' }));
+        return;
+      }
+      const q = new URLSearchParams({ kind: 'income', amount: String(r.amount), subject: r.subject, summary: r.summary });
+      if (r.date) {
+        q.set('date', r.date);
+      }
+      if (r.memberKey) {
+        q.set('memberKey', r.memberKey);
+      }
+      if (r.counterparty) {
+        q.set('counterparty', r.counterparty);
+      }
+      const matches = r.last5 ? ledger.filter((e) => e.kind === 'income' && e.amount === r.amount && e.note.includes(r.last5)) : [];
+      replace(out,
+        el('dl', { class: 'kv' }, [
+          el('dt', { text: '日期' }), el('dd', { text: r.date ? toRoc(r.date) : '（沒寫，請自己填）' }),
+          el('dt', { text: '金額' }), el('dd', { text: `${formatNumber(r.amount)} 元` }),
+          el('dt', { text: '繳款人' }), el('dd', { text: r.counterparty || '（沒找到）' }),
+          el('dt', { text: '帳號末五碼' }), el('dd', { text: r.last5 || '—' }),
+          el('dt', { text: '猜測科目' }), el('dd', { text: settings.subjects.find((x) => x.code === r.subject)?.name ?? '—' })
+        ]),
+        matches.length ? el('p', { class: 'warning', text: `已有 ${matches.length} 筆金額相同、備註含末五碼的收入，可能已經匯入過明細。` }) : null,
+        el('div', { class: 'form-actions' }, [el('a', { class: 'btn btn-primary', href: url(`html/entry.html?${q}`), text: '帶入新增收入' })]),
+        el('p', { class: 'hint', text: '建議等郵局明細匯入時再一起入帳，避免重複；LINE 訊息只當作對帳線索。' })
+      );
+    });
+    return el('section', { class: 'card' }, [
+      el('h2', { text: '貼上 LINE 繳費訊息' }),
+      el('p', { class: 'hint', text: '把會員傳來的 LINE 訊息複製貼上，幫你抓出日期、金額、姓名。只在這台裝置整理，不會存下原文。' }),
+      field('訊息', box), el('div', { class: 'form-actions' }, [go]), out
+    ]);
+  }
 });

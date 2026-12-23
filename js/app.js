@@ -1,5 +1,5 @@
 /**
- * 每一頁共用的外框：標題、導覽列、登入檢查、閒置自動登出、備份提醒。
+ * 每一頁共用的外框：標題、導覽列、全站搜尋、手機快速列、登入檢查、閒置自動登出（跨分頁、關掉 App 也算）、備份提醒、PWA。
  */
 import { ADMIN_EMAIL, SITE_TITLE } from './firebase-config.js';
 import { isConfigured, watchAuth, login, logout, loadAll } from './store.js';
@@ -25,6 +25,17 @@ const NAV = Object.freeze([
 ]);
 
 const IDLE_WARNING_SECONDS = 120;
+const LAST_ACTIVE_KEY = 'memberInfo.lastActive';
+const IDLE_MINUTES_KEY = 'memberInfo.idleMinutes';
+
+/** 手機底部快速列。 */
+const QUICK = Object.freeze([
+  { href: 'html/inbox.html', label: '拍收據', icon: '📷' },
+  { href: 'html/receipt.html', label: '開收據', icon: '🧾' },
+  { href: 'html/entry.html?kind=income', label: '收入', icon: '＋' },
+  { href: 'html/entry.html?kind=expense', label: '支出', icon: '－' },
+  { href: 'html/search.html', label: '搜尋', icon: '🔍' }
+]);
 
 /**
  * 網站內頁面的網址。
@@ -58,6 +69,7 @@ function renderHeader(pageId, email) {
     ? el('button', { type: 'button', class: 'btn btn-small', text: '登出' })
     : null;
   logoutButton?.addEventListener('click', () => {
+    localStorage.removeItem(LAST_ACTIVE_KEY);
     void logout().then(() => window.location.assign(url('index.html')));
   });
   menuButton.addEventListener('click', () => {
@@ -69,13 +81,30 @@ function renderHeader(pageId, email) {
     el('a', { class: 'site-title', href: url('index.html'), text: SITE_TITLE }),
     email ? menuButton : null
   ]);
+  const searchInput = /** @type {HTMLInputElement} */ (el('input', {
+    type: 'search', name: 'q', class: 'input header-search-input', placeholder: '搜尋姓名、金額、收據號…', 'aria-label': '全站搜尋', autocomplete: 'off'
+  }));
+  const searchForm = el('form', { class: 'header-search no-print', role: 'search', action: url('html/search.html'), method: 'get' }, [searchInput]);
   if (email) {
     replace(header, inner, el('div', { class: 'header-nav' }, [
       nav,
+      searchForm,
       el('div', { class: 'header-user' }, [el('span', { class: 'user-email', text: email }), logoutButton])
     ]));
+    if (!document.querySelector('.quick-bar') && pageId !== 'print') {
+      document.body.append(el('nav', { class: 'quick-bar no-print', 'aria-label': '快速功能' }, QUICK.map((q) => el('a', { href: url(q.href) }, [
+        el('span', { class: 'quick-icon', 'aria-hidden': 'true', text: q.icon }), el('span', { text: q.label })
+      ]))));
+    }
   } else {
     replace(header, inner);
+  }
+}
+
+/** 註冊 service worker（讓網站可以加到主畫面、離線打開外框）。只快取程式與樣式，不快取任何資料。 */
+function registerServiceWorker() {
+  if ('serviceWorker' in navigator && window.location.protocol === 'https:') {
+    navigator.serviceWorker.register(url('sw.js'), { scope: url('') }).catch(() => undefined);
   }
 }
 
@@ -87,6 +116,7 @@ function renderLogin() {
   button.addEventListener('click', () => {
     button.setAttribute('disabled', '');
     message.textContent = '';
+    localStorage.setItem(LAST_ACTIVE_KEY, String(Date.now()));
     login().catch((error) => {
       button.removeAttribute('disabled');
       message.textContent = error?.code === 'auth/popup-closed-by-user'
@@ -121,13 +151,21 @@ function renderError(title, detail) {
 function startIdleTimer(minutes) {
   const limitMs = Math.max(5, minutes) * 60 * 1000;
   const warnMs = limitMs - IDLE_WARNING_SECONDS * 1000;
+  localStorage.setItem(IDLE_MINUTES_KEY, String(Math.max(5, minutes)));
   let lastActive = Date.now();
+  let lastSaved = 0;
   /** @type {HTMLDialogElement|null} */
   let dialog = null;
 
   const reset = () => {
     lastActive = Date.now();
+    // 寫進 localStorage（最多 15 秒一次），關掉 App 再打開也能判斷閒置多久
+    if (lastActive - lastSaved > 15000) {
+      lastSaved = lastActive;
+      localStorage.setItem(LAST_ACTIVE_KEY, String(lastActive));
+    }
   };
+  reset();
   for (const type of ['pointerdown', 'keydown', 'scroll', 'pointermove', 'touchstart']) {
     window.addEventListener(type, () => {
       if (!dialog) {
@@ -137,8 +175,10 @@ function startIdleTimer(minutes) {
   }
 
   window.setInterval(() => {
-    const idle = Date.now() - lastActive;
+    const shared = Number(localStorage.getItem(LAST_ACTIVE_KEY) ?? 0);
+    const idle = Date.now() - Math.max(lastActive, shared);
     if (idle >= limitMs) {
+      localStorage.removeItem(LAST_ACTIVE_KEY);
       void logout().then(() => window.location.assign(url('index.html?idle=1')));
       return;
     }
@@ -198,6 +238,7 @@ function renderBackupReminder(snapshot) {
  * @param {(snapshot: Snapshot) => void|Promise<void>} render
  */
 export function startPage(pageId, render) {
+  registerServiceWorker();
   renderHeader(pageId, null);
   if (!isConfigured) {
     renderError('尚未完成設定', '請先依 README.md 建立 Firebase 專案，並填寫 js/firebase-config.js。');
@@ -213,6 +254,14 @@ export function startPage(pageId, render) {
       } else {
         window.location.replace(url('index.html'));
       }
+      return;
+    }
+    // 記住登入時：上次使用超過閒置時間（例如 App 關掉很久），先登出
+    const lastSeen = Number(localStorage.getItem(LAST_ACTIVE_KEY) ?? 0);
+    const idleLimit = Number(localStorage.getItem(IDLE_MINUTES_KEY) ?? 30) * 60 * 1000;
+    if (lastSeen && Date.now() - lastSeen > idleLimit) {
+      localStorage.removeItem(LAST_ACTIVE_KEY);
+      void logout().then(() => window.location.replace(url('index.html?idle=1')));
       return;
     }
     renderHeader(pageId, user.email);

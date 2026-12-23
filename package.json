@@ -1,0 +1,8 @@
+{
+  "name": "member-info",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node tests/run-tests.mjs"
+  }
+}

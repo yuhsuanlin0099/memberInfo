@@ -1,0 +1,13 @@
+# 會員個資不可進 GitHub
+data/
+*.xlsx
+*.xls
+*.csv
+*.json
+!package.json
+
+# 系統檔
+.DS_Store
+Thumbs.db
+.vscode/
+node_modules/
